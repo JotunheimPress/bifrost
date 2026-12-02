@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bifrost"
+version = "0.1.0"
+description = "Shared package for the JotunheimPress services: auth tokens."
+requires-python = ">=3.12"
+dependencies = ["pyjwt[crypto]>=2.10,<3"]
+
+[project.optional-dependencies]
+fastapi = ["fastapi>=0.104", "httpx>=0.25"]
+test = ["pytest>=8", "fastapi>=0.104", "httpx>=0.25"]
+
+[tool.setuptools]
+packages = ["bifrost", "bifrost.auth"]
