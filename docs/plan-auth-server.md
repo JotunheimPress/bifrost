@@ -94,7 +94,7 @@ An access token is `Authorization: Bearer …`. Account routes take one without 
 `id`, `name`, `is_admin`, `can_create_projects`, `created_at`, `disabled`.
 
 ## Steps
-### [ ] S-1: The frame: settings, key, health, JWKS
+### [x] S-1: The frame: settings, key, health, JWKS
 - Files: `bifrost/auth/server/{__init__,__main__,app,settings}.py`, `pyproject.toml` (`[server]`, packages),
   `tests/test_server.py`
 - Interfaces: `settings.read(path) -> Settings`, `create_app(settings_file, data_dir)`, `GET /api/health`,
@@ -104,6 +104,8 @@ An access token is `Authorization: Bearer …`. Account routes take one without 
   naming the file; database down → health says so and auth routes answer 503 with the detail, then up →
   200 without a restart (live); `/jwks` matches the key; the key file is mode 600
 - Needs: nothing
+- Done 2026-12-02: `pytest tests/test_server.py` → 10 passed; with `BIFROST_PG_LIVE=1`, health goes down and comes back
+  without a restart. The 503 of an auth route is checked in S-2, the first route that needs the database.
 
 ### [ ] S-2: Sign-in and sessions
 - Files: `bifrost/auth/server/routes.py`, `bifrost/auth/fastapi.py` (D-8's types), `tests/test_server.py`

@@ -12,7 +12,10 @@ from .tokens import AuthError, Claims
 
 PROBLEM = "urn:jotunheim:problem:"
 _STATUS = {"unauthenticated": (401, "Sign in first"), "not-found": (404, "Not found"),
-           "auth-unavailable": (503, "Sign-in can't be checked right now")}
+           "auth-unavailable": (503, "Sign-in can't be checked right now"),
+           "forbidden": (403, "Not allowed"), "account-disabled": (403, "This account is disabled"),
+           "too-many-attempts": (429, "Too many attempts"), "conflict": (409, "Conflict"),
+           "invalid-request": (400, "The request isn't valid")}
 _bearer = HTTPBearer(auto_error=False, bearerFormat="JWT")
 
 
@@ -31,14 +34,19 @@ def caller(cache: JwksCache) -> Callable[..., Awaitable[Claims]]:
     return _caller
 
 
+def problem(code: str, detail: str = "", headers: Optional[dict] = None) -> JSONResponse:
+    """A problem+json answer of one of the contract's types (`_STATUS`)."""
+    status, title = _STATUS[code]
+    body = {"type": PROBLEM + code, "title": title, "status": status}
+    if detail:
+        body["detail"] = detail
+    out = {"Cache-Control": "no-store", **(headers or {})}
+    if status == 401:
+        out["WWW-Authenticate"] = "Bearer"
+    return JSONResponse(body, status, out, media_type="application/problem+json")
+
+
 def install(app: FastAPI) -> None:
     @app.exception_handler(AuthError)
     async def _problem(request: Request, exc: AuthError) -> JSONResponse:
-        status, title = _STATUS[exc.code]
-        body = {"type": PROBLEM + exc.code, "title": title, "status": status}
-        if str(exc):
-            body["detail"] = str(exc)
-        headers = {"Cache-Control": "no-store"}
-        if status == 401:
-            headers["WWW-Authenticate"] = "Bearer"
-        return JSONResponse(body, status, headers, media_type="application/problem+json")
+        return problem(exc.code, str(exc))
