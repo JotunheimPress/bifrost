@@ -64,12 +64,13 @@ None.
 Accounts are never deleted (disable instead), so audit rows and libraries keep their owner.
 
 ## Steps
-### [ ] S-1: Schema and migrations
+### [x] S-1: Schema and migrations
 - Files: `bifrost/auth/store/db.py`, `bifrost/auth/store/migrations/`, `pyproject.toml` (the extra, package
   data), `tests/pgtest.py` (scratch Postgres, `BIFROST_PG_LIVE=1`)
 - Interfaces: `open_engine(url)`, `migrate(engine)`, `SchemaTooNew`, `StoreUnavailable`
 - Check: from empty; twice; four at once; a newer version refused; the migrations match the tables in code
 - Needs: nothing
+- Done 2026-12-02: `BIFROST_PG_LIVE=1 pytest tests/test_store_schema.py` → 4 passed (from empty, twice and four at once, tables match the code, newer refused, down said quickly).
 
 ### [ ] S-2: Accounts, invitations and sign-in
 - Files: `bifrost/auth/store/passwords.py`, `bifrost/auth/store/accounts.py`
