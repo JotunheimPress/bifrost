@@ -945,7 +945,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Delete a project and its members (owner); its tokens run out by themselves",
+        "summary": "Delete a project, its members and its API keys (owner); its tokens run out by themselves",
         "tags": [
           "auth"
         ]

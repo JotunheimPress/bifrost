@@ -234,7 +234,7 @@ def router(backend: Optional[Backend], keys: Optional[KeyStore]) -> APIRouter:
         return OneProject(project=ProjectOut(id=p.id, name=p.name, created_at=p.created_at))
 
     @r.delete("/projects/{project_id}", status_code=204,
-              summary="Delete a project and its members (owner); its tokens run out by themselves")
+              summary="Delete a project, its members and its API keys (owner); its tokens run out by themselves")
     def delete_project(project_id: str, acct: Account = Depends(signed_in)) -> Response:
         store().delete_project(acct.id, project_id)
         return Response(status_code=204)

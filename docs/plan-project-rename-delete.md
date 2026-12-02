@@ -65,3 +65,8 @@ Restoring a deleted project · moving a project between accounts · deleting oth
 service does its own) · a migration.
 
 ## Decided while building
+- **D-5: The `project-deleted` audit entry also lists the member account ids and the unrevoked API key ids
+  that went with it**, and the route's summary names the keys (review). Otherwise the log can't say which
+  keys stopped working. Costs a larger audit row.
+- **D-6: Ownership is checked before the name** in a rename, so a stranger gets 404 and an editor 403
+  whatever they sent, as for members (review). Costs nothing.

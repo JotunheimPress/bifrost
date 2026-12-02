@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 
 from .base import StoreBase, clean_name, new_id
-from .db import accounts, audit, project_members, projects
+from .db import accounts, api_keys, audit, project_members, projects
 from .errors import Forbidden, InvalidInput, LastOwner, NotFound
 
 ROLES = ("owner", "editor", "tester", "viewer")
@@ -87,9 +87,9 @@ class ProjectsMixin(StoreBase):
 
     def rename_project(self, by: str, project_id: str, name: str) -> Project:
         """Owner only (plan-project-rename-delete.md D-1). The same name changes nothing (D-2)."""
-        shown = clean_name(name, 100)[0]
         with self.db.tx() as c:
-            self._owner(c, by, project_id, "renames a project")
+            self._owner(c, by, project_id, "renames a project")      # who may, before what they sent
+            shown = clean_name(name, 100)[0]
             row = c.execute(sa.select(projects.c.name, projects.c.created_at)
                             .where(projects.c.id == project_id)).one()
             if row.name != shown:
@@ -98,12 +98,18 @@ class ProjectsMixin(StoreBase):
             return Project(project_id, shown, row.created_at)
 
     def delete_project(self, by: str, project_id: str) -> None:
-        """Owner only. Members and keys go with it (the schema's cascade); the audit stays (D-3).
-        Tokens already issued for it run out by themselves (D-4)."""
+        """Owner only. Members and API keys go with it (the schema's cascade), and the audit entry says
+        which; the audit stays (D-3). Tokens already issued for it run out by themselves (D-4)."""
         with self.db.tx() as c:
             self._owner(c, by, project_id, "deletes a project")
+            members = c.scalars(sa.select(project_members.c.account_id)
+                                .where(project_members.c.project_id == project_id)
+                                .order_by(project_members.c.account_id)).all()
+            keys = c.scalars(sa.select(api_keys.c.id).where(api_keys.c.project_id == project_id,
+                                                           api_keys.c.revoked_at.is_(None))
+                             .order_by(api_keys.c.id)).all()
             name = c.scalar(sa.delete(projects).where(projects.c.id == project_id).returning(projects.c.name))
-            self._audit(c, by, "project-deleted", project_id, name=name)
+            self._audit(c, by, "project-deleted", project_id, name=name, members=list(members), api_keys=list(keys))
 
     def set_member(self, by: str, project_id: str, account_id: str, role: str) -> None:
         if role not in ROLES:
