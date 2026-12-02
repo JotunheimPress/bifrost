@@ -72,7 +72,7 @@ Accounts are never deleted (disable instead), so audit rows and libraries keep t
 - Needs: nothing
 - Done 2026-12-02: `BIFROST_PG_LIVE=1 pytest tests/test_store_schema.py` → 4 passed (from empty, twice and four at once, tables match the code, newer refused, down said quickly).
 
-### [ ] S-2: Accounts, invitations and sign-in
+### [x] S-2: Accounts, invitations and sign-in
 - Files: `bifrost/auth/store/passwords.py`, `bifrost/auth/store/accounts.py`
 - Interfaces: `AccountStore(engine)`: `create_admin(name, password)`, `create_invite(by) -> (Invite, code)`,
   `revoke_invite(by, id)`, `create_account(code, name, password)`, `sign_in(name, password) -> Session`,
@@ -86,8 +86,9 @@ Accounts are never deleted (disable instead), so audit rows and libraries keep t
   an unknown name, a wrong password and a disabled account's wrong password take the same time within 20 %;
   two creations of one name at once give one account; no password, code or token in any table or audit row
 - Needs: S-1
+- Done 2026-12-02: `tests/test_store_accounts.py` passes, including an npc_maker hash, the waits from the 5th failure, the three refusals within 20 % of each other, one name made six times at once, and no secret in any table.
 
-### [ ] S-3: Sessions
+### [x] S-3: Sessions
 - Files: `bifrost/auth/store/sessions.py`
 - Interfaces: `refresh(token) -> Session` (account, new token, family), `sign_out(token, all=False)`
 - Values: 30 days idle, 90 days per family; D-6's 30 s grace; disabling an account or changing its
@@ -96,8 +97,9 @@ Accounts are never deleted (disable instead), so audit rows and libraries keep t
   all within the grace succeed and the family survives; idle and maximum limits by moving the database's
   clock (`set local` in tests, never the server's); sign-out, sign-out all; refresh after disable refused
 - Needs: S-2
+- Done 2026-12-02: `tests/test_store_sessions.py` passes: rotation, the grace, 20 refreshes of one token at once, idle and maximum limits, sign-out and sign-out everywhere.
 
-### [ ] S-4: Projects and members
+### [x] S-4: Projects and members
 - Files: `bifrost/auth/store/projects.py`
 - Interfaces: `create_project(by, name)`, `project_role(account_id, project_id)`,
   `set_member(by, project_id, account_id, role)`, `remove_member(by, project_id, account_id)`,
@@ -106,14 +108,16 @@ Accounts are never deleted (disable instead), so audit rows and libraries keep t
   or demoted; admin opens no project (spec D-4)
 - Check: each rule, including an admin refused; an audit row for every change in S-2 to S-4
 - Needs: S-2
+- Done 2026-12-02: `tests/test_store_projects.py` passes: each rule, two last owners leaving at once, an audit row for every kind of change.
 
-### [ ] S-5: Import, and the package as installed
+### [x] S-5: Import, and the package as installed
 - Files: `bifrost/auth/store/importing.py`: `import_account(id, name, salt, hash, is_admin, created_at)`
 - Values: keeps id and hash; `role: admin` → `is_admin`; an id or name already there with other content is
   refused; the same content twice is nothing to do
 - Check: installed from a clean copy in `python:3.12-slim` with `[store]`, migrations run against a scratch
   Postgres and an imported npc_maker-style account signs in; the whole suite with `BIFROST_PG_LIVE=1`
 - Needs: S-3, S-4
+- Done 2026-12-02: installed from a clean copy in `python:3.12-slim` with `[store]`: its own migrations ran against a scratch Postgres, an npc_maker-style account was imported, signed in with its old password and refreshed. `BIFROST_PG_LIVE=1 pytest` → 101 passed. 18 deliberate breakages: 14 caught at first, 3 more now have tests, the 4th is D-13.
 
 ## Likely failures
 1. The migrations aren't in the installed package → S-5 runs them from the installed copy only
@@ -128,3 +132,13 @@ importer command (spec S-4) · API keys beyond their table · per-address limits
 password recovery · deleting accounts
 
 ## Decided while building
+
+- **D-12: Tests move time by ageing rows** (`last_used_at`, `replaced_at`, `family_expires_at`, `wait_until`), not by
+  `set local`: Postgres has no setting that moves `now()`. The store still reads only the database's clock (D-5). (Claude)
+- **D-13: The row lock in `refresh` has no test of its own.** Without it, two refreshes at once each still give a
+  correct answer; it only puts them in order. Kept as a second layer. (Claude)
+- **D-14: Someone outside a project gets `NotFound` for it; a member who isn't owner gets `Forbidden`.** Same rule
+  as narrative_engine's: ids can't be probed. (Claude)
+- **D-15: Added `projects_of(account_id)`,** which S-3's token route needs to offer a choice of project. (Claude)
+- **D-16: An admin can't disable their own account,** so the last admin can't lock everyone out by mistake. (Claude)
+- **D-17: Failed sign-ins are in the audit log** (the account, never the password tried). (Claude)

@@ -1,0 +1,223 @@
+"""Accounts, invitations and sign-in (plan-account-store.md S-2)."""
+from __future__ import annotations
+
+import hashlib
+import statistics
+import threading
+import time
+
+import pytest
+
+from bifrost.auth.store import (BadCredentials, Disabled, Forbidden, InvalidInput, InviteInvalid, NameTaken, NotFound,
+                                SessionInvalid, TooManyAttempts, passwords)
+from tests import pgtest
+
+pytestmark = pgtest.live
+
+
+def npc_maker_hash(password: str, salt: str) -> str:
+    """npc_maker services/auth.py:hash_password, as it is at b84af5f."""
+    return hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=2 ** 14, r=8, p=1, dklen=32,
+                          maxmem=64 * 1024 * 1024).hex()
+
+
+def test_an_npc_maker_hash_verifies():
+    salt = "00112233445566778899aabbccddeeff"
+    stored = passwords.from_npc_maker(salt, npc_maker_hash("old password!", salt))
+    assert passwords.check("old password!", stored) and not passwords.check("old password?", stored)
+    assert not passwords.check("x", "junk") and not passwords.check("x", "md5$1$2$3$aa$bb")
+
+
+def test_invite_then_account_then_sign_in(store, admin):
+    inv, code = store.create_invite(admin.id)
+    assert (inv.expires_at - inv.created_at).days == 7
+    acct = store.create_account(code, "  Ægir  ", "a good password")
+    assert (acct.name, acct.is_admin, acct.can_create_projects, acct.disabled) == ("Ægir", False, False, False)
+    s = store.sign_in("ÆGIR", "a good password")
+    assert s.account == acct and len(s.refresh_token) >= 43 and "refresh_token" not in repr(s)
+    with pytest.raises(InviteInvalid):
+        store.create_account(code, "Other", "a good password")                  # single use
+
+
+def test_invites_are_admin_only_and_end(store, admin, person, scratch):
+    p = person("Pat")
+    with pytest.raises(Forbidden):
+        store.create_invite(p.id)
+    inv, code = store.create_invite(admin.id)
+    store.revoke_invite(admin.id, inv.id)
+    with pytest.raises(NotFound):
+        store.revoke_invite(admin.id, inv.id)
+    with pytest.raises(InviteInvalid):
+        store.create_account(code, "Late", "a good password")
+    inv, code = store.create_invite(admin.id)
+    scratch.sql("update invites set expires_at = now() - interval '1 second' where id = :i", i=inv.id)
+    for bad in (code, "nope", None):
+        with pytest.raises(InviteInvalid):
+            store.create_account(bad, "Late", "a good password")
+
+
+def test_names_and_passwords_are_checked(store, admin, person):
+    person("Ægir")
+    for clash in ("ægir", "ÆGIR ", "Ægir"):
+        with pytest.raises(NameTaken):
+            person(clash)
+    for bad in ("", "  ", "x" * 65, "a\nb", "zero​width", 7):
+        with pytest.raises(InvalidInput):
+            person(bad)
+    for bad in ("short", "x" * 257, None):
+        with pytest.raises(InvalidInput):
+            person("Okay", bad)
+
+
+def test_one_name_created_twice_at_once_gives_one_account(store, admin):
+    codes = [store.create_invite(admin.id)[1] for _ in range(6)]
+    out, go = [], threading.Barrier(6)
+
+    def one(code):
+        go.wait()
+        try:
+            out.append(store.create_account(code, "Twin", "a good password").id)
+        except NameTaken:
+            out.append("taken")
+    ts = [threading.Thread(target=one, args=(c,)) for c in codes]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert out.count("taken") == 5
+
+
+def test_wrong_attempts_wait_from_the_fifth(store, person, scratch):
+    p = person("Pat")
+    for _ in range(4):
+        with pytest.raises(BadCredentials):
+            store.sign_in("Pat", "wrong password")
+    store.sign_in("Pat", "a good password")                                     # a success resets the count
+    for _ in range(5):
+        with pytest.raises(BadCredentials):
+            store.sign_in("Pat", "wrong password")
+    with pytest.raises(TooManyAttempts) as e:
+        store.sign_in("Pat", "a good password")                                 # even the right one waits
+    assert e.value.retry_after == 1
+    for n in range(6, 13):
+        scratch.sql("update accounts set wait_until = null where id = :i", i=p.id)
+        with pytest.raises(BadCredentials):
+            store.sign_in("Pat", "wrong password")
+        wait = scratch.sql("select extract(epoch from wait_until - now()) from accounts where id = :i", i=p.id)[0][0]
+        assert abs(float(wait) - min(60, 2 ** (n - 5))) < 1.5
+
+
+def test_disabled_is_said_only_with_the_right_password(store, admin, person):
+    p = person("Pat")
+    s = store.sign_in("Pat", "a good password")
+    store.update_account(admin.id, p.id, disabled=True)
+    with pytest.raises(BadCredentials):
+        store.sign_in("Pat", "wrong password")
+    with pytest.raises(Disabled):
+        store.sign_in("Pat", "a good password")
+    with pytest.raises(SessionInvalid):
+        store.refresh(s.refresh_token)                                         # disabling ended it
+    store.update_account(admin.id, p.id, disabled=False)
+    with pytest.raises(SessionInvalid):
+        store.refresh(s.refresh_token)                                         # enabling again doesn't bring it back
+    store.sign_in("Pat", "a good password")
+
+
+def test_a_disabled_admin_can_do_nothing(store, admin, person):
+    other = store.create_admin("Second Admin", "admin password 2")
+    p = person("Pat")
+    store.update_account(other.id, admin.id, disabled=True)
+    for call in (lambda: store.create_invite(admin.id), lambda: store.accounts(admin.id),
+                 lambda: store.update_account(admin.id, p.id, disabled=True), lambda: store.audit(admin.id)):
+        with pytest.raises(Forbidden):
+            call()
+
+
+def test_refusals_take_the_same_time(store, admin, person):
+    p = person("Pat")
+    person("Dis")
+    store.update_account(admin.id, store.sign_in("Dis", "a good password").account.id, disabled=True)
+
+    def took(name):
+        t = time.perf_counter()
+        with pytest.raises(BadCredentials):
+            store.sign_in(name, "wrong password")
+        return time.perf_counter() - t
+    samples = {"unknown": [], "wrong": [], "disabled": []}
+    for _ in range(4):                                       # 4 each: under the waits
+        for case, name in (("unknown", "Nobody"), ("wrong", "Pat"), ("disabled", "Dis")):
+            samples[case].append(took(name))
+    med = {k: statistics.median(v) for k, v in samples.items()}
+    assert max(med.values()) < 1.2 * min(med.values()), med
+    assert p
+
+
+def test_at_most_two_scrypt_at_once(store, person, monkeypatch):
+    person("Pat")
+    real, now, most, lock = passwords.hashlib.scrypt, [0], [0], threading.Lock()
+
+    def counted(*a, **k):
+        with lock:
+            now[0] += 1
+            most[0] = max(most[0], now[0])
+        try:
+            time.sleep(0.05)
+            return real(*a, **k)
+        finally:
+            with lock:
+                now[0] -= 1
+    monkeypatch.setattr(passwords.hashlib, "scrypt", counted)
+    ts = [threading.Thread(target=lambda: pytest.raises(BadCredentials, store.sign_in, "Nobody", "wrong password"))
+          for _ in range(8)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert most[0] == 2
+
+
+def test_an_admin_reset_is_told_once_and_ends_sessions(store, admin, person):
+    p = person("Pat")
+    s = store.sign_in("Pat", "a good password")
+    with pytest.raises(Forbidden):
+        store.update_account(p.id, p.id, can_create_projects=True)
+    store.update_account(admin.id, p.id, new_password="reset password 1", can_create_projects=True)
+    with pytest.raises(SessionInvalid):
+        store.refresh(s.refresh_token)
+    first = store.sign_in("Pat", "reset password 1")
+    assert first.password_reset_notice and first.account.can_create_projects
+    assert not store.sign_in("Pat", "reset password 1").password_reset_notice
+    with pytest.raises(InvalidInput):
+        store.update_account(admin.id, admin.id, disabled=True)
+    with pytest.raises(NotFound):
+        store.update_account(admin.id, "nobody", disabled=True)
+    assert [a.name for a in store.accounts(admin.id)] == ["Pat", "Root Admin"]
+    with pytest.raises(Forbidden):
+        store.accounts(p.id)
+
+
+def test_changing_ones_password_keeps_only_this_session(store, person):
+    person("Pat")
+    here, there = store.sign_in("Pat", "a good password"), store.sign_in("Pat", "a good password")
+    with pytest.raises(BadCredentials):
+        store.change_password(here.account.id, "wrong password", "a new password", keep=here.refresh_token)
+    store.change_password(here.account.id, "a good password", "a new password", keep=here.refresh_token)
+    store.refresh(here.refresh_token)
+    with pytest.raises(SessionInvalid):
+        store.refresh(there.refresh_token)
+    store.sign_in("Pat", "a new password")
+
+
+def test_no_secret_is_stored(store, admin, person, scratch):
+    _, code = store.create_invite(admin.id)
+    p = store.create_account(code, "Pat", "a good password")
+    s = store.sign_in("Pat", "a good password")
+    r = store.refresh(s.refresh_token)
+    store.update_account(admin.id, p.id, new_password="reset password 1")
+    with pytest.raises(BadCredentials):
+        store.sign_in("Pat", "a guessed password")
+    everything = " ".join(str(row) for t in ("accounts", "refresh_tokens", "invites", "projects", "project_members",
+                                              "audit") for row in scratch.sql(f"select * from {t}"))
+    for secret in (code, s.refresh_token, r.refresh_token, "a good password", "reset password 1", "a guessed password",
+                   "admin password 1"):
+        assert secret not in everything
+    hashes = {row[1] for row in scratch.sql("select id, hash from invites")} | {
+        row[0] for row in scratch.sql("select hash from refresh_tokens")}
+    audit = " ".join(str(row) for row in scratch.sql("select * from audit"))
+    assert not any(h in audit for h in hashes) and "scrypt$" not in audit

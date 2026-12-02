@@ -1,0 +1,97 @@
+"""Projects, members and the audit log (plan-account-store.md S-4)."""
+from __future__ import annotations
+
+import threading
+import time
+
+import pytest
+
+from bifrost.auth.store import Forbidden, InvalidInput, LastOwner, NotFound
+from tests import pgtest
+
+pytestmark = pgtest.live
+
+
+@pytest.fixture
+def owner(store, admin, person):
+    o = person("Olive")
+    store.update_account(admin.id, o.id, can_create_projects=True)
+    return o
+
+
+def test_only_those_allowed_create_projects(store, admin, owner, person):
+    p = store.create_project(owner.id, "  Avalon ")
+    assert p.name == "Avalon" and store.project_role(owner.id, p.id) == "owner"
+    for who in (person("Pat").id, admin.id):                                   # admin opens no project (spec D-4)
+        with pytest.raises(Forbidden):
+            store.create_project(who, "Mine")
+    assert store.projects_of(owner.id) == [(p, "owner")]
+
+
+def test_members(store, admin, owner, person):
+    p, pat, eve = store.create_project(owner.id, "Avalon"), person("Pat"), person("Eve")
+    store.set_member(owner.id, p.id, pat.id, "editor")
+    assert store.project_role(pat.id, p.id) == "editor"
+    for who in (pat.id, admin.id, eve.id):
+        with pytest.raises((Forbidden, NotFound)):
+            store.set_member(who, p.id, eve.id, "viewer")
+    with pytest.raises(NotFound):
+        store.members(eve.id, p.id)                                            # not a member: it isn't there
+    with pytest.raises(Forbidden):
+        store.members(pat.id, p.id)                                            # a member who isn't owner
+    with pytest.raises(InvalidInput):
+        store.set_member(owner.id, p.id, eve.id, "gm")
+    with pytest.raises(NotFound):
+        store.set_member(owner.id, p.id, "nobody", "viewer")
+    with pytest.raises(NotFound):
+        store.set_member(owner.id, "no-project", eve.id, "viewer")
+    assert [(m.name, m.role) for m in store.members(owner.id, p.id)] == [("Olive", "owner"), ("Pat", "editor")]
+    store.update_account(admin.id, pat.id, disabled=True)
+    assert store.project_role(pat.id, p.id) is None
+    store.remove_member(owner.id, p.id, pat.id)
+    with pytest.raises(NotFound):
+        store.remove_member(owner.id, p.id, pat.id)
+
+
+def test_the_last_owner_stays(store, owner, person, monkeypatch):
+    p, pat = store.create_project(owner.id, "Avalon"), person("Pat")
+    for change in (lambda: store.set_member(owner.id, p.id, owner.id, "editor"),
+                   lambda: store.remove_member(owner.id, p.id, owner.id)):
+        with pytest.raises(LastOwner):
+            change()
+    store.set_member(owner.id, p.id, pat.id, "owner")
+    from bifrost.auth.store import projects
+    real = projects.ProjectsMixin._left_owner
+
+    def slow(c, project_id, account_id):                  # both counted before either deletes, unless serialised
+        real(c, project_id, account_id)
+        time.sleep(0.3)
+    monkeypatch.setattr(projects.ProjectsMixin, "_left_owner", staticmethod(slow))
+    errors = []
+
+    def leave(me):
+        try:
+            store.remove_member(me, p.id, me)
+        except LastOwner as exc:
+            errors.append(exc)
+    ts = [threading.Thread(target=leave, args=(m,)) for m in (owner.id, pat.id)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert len(errors) == 1 and len(store.members(pat.id if store.project_role(pat.id, p.id) else owner.id, p.id)) == 1
+
+
+def test_every_change_is_audited(store, admin, owner, person):
+    p, pat = store.create_project(owner.id, "Avalon"), person("Pat")
+    store.set_member(owner.id, p.id, pat.id, "viewer")
+    store.remove_member(owner.id, p.id, pat.id)
+    s = store.sign_in("Pat", "a good password")
+    store.sign_out(s.refresh_token)
+    inv, _ = store.create_invite(admin.id)
+    store.revoke_invite(admin.id, inv.id)
+    store.update_account(admin.id, pat.id, disabled=True)
+    actions = [e.action for e in store.audit(admin.id, 1000)]
+    for a in ("account-created", "invite-created", "account-changed", "project-created", "member-set",
+              "member-removed", "signed-in", "signed-out", "invite-revoked", "account-disabled"):
+        assert a in actions, a
+    with pytest.raises(Forbidden):
+        store.audit(owner.id)
