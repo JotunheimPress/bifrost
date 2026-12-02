@@ -6,6 +6,8 @@ import logging
 import threading
 from typing import Optional
 
+import sqlalchemy as sa
+
 from ..store import AccountStore, SchemaTooNew, StoreUnavailable, migrate, open_engine
 from .settings import Settings
 
@@ -14,6 +16,8 @@ log = logging.getLogger("bifrost.auth.server")
 DOWN = ("the account database can't be reached. Check that PostgreSQL is running; if its password was "
         "changed (stack db rotate jp_auth), restart jp-auth so it reads the new one")
 TOO_NEW = "the account database is newer than this jp-auth: update jp-auth"
+REFUSED = ("the account database refused jp-auth's setup (see jp-auth's log): check that the jp_auth login "
+           "owns its schema")
 
 
 class Unavailable(Exception):
@@ -38,6 +42,9 @@ class Backend:
                 except SchemaTooNew:
                     log.error(TOO_NEW)
                     raise Unavailable(TOO_NEW) from None
+                except Exception:                    # a permission or migration error: 503, not a crash (D-3)
+                    log.exception("account database setup failed")
+                    raise Unavailable(REFUSED) from None
                 self._store = AccountStore(self.engine)
             return self._store
 
@@ -50,7 +57,7 @@ class Backend:
             return "up"
         except Unavailable as exc:
             return "too-new" if str(exc) == TOO_NEW else "down"
-        except StoreUnavailable:
+        except (StoreUnavailable, sa.exc.SQLAlchemyError):
             return "down"
 
     def close(self) -> None:

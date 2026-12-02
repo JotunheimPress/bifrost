@@ -58,6 +58,11 @@ def read(path: Path | str) -> Settings:
         raise SettingsError(f"{path} has no DATABASE_URL")
     if not url.startswith(("postgresql://", "postgres://", "postgresql+psycopg://")):
         raise SettingsError(f"{path}: DATABASE_URL is not a PostgreSQL address")
+    try:
+        from sqlalchemy.engine import make_url
+        make_url(url).port
+    except Exception:
+        raise SettingsError(f"{path}: DATABASE_URL can't be read as an address") from None
     schema = found.get("PGSCHEMA") or None
     if schema is not None and not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", schema):
         raise SettingsError(f"{path}: PGSCHEMA is not a plain schema name")

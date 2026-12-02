@@ -13,7 +13,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..keys import KeyStore, keys_from_jwks
-from ..store import Account, AccountStore, BadCredentials, Forbidden
+from ..store import Account, AccountStore, BadCredentials, Forbidden, InvalidInput, SessionInvalid
 from ..tokens import LIFETIME, AuthError, Claims, sign, verify
 from .backend import Backend
 
@@ -187,6 +187,8 @@ def router(backend: Optional[Backend], keys: Optional[KeyStore]) -> APIRouter:
             store().change_password(acct.id, body.old, body.new, keep=body.refresh_token)
         except BadCredentials:
             raise Forbidden("the current password is wrong") from None      # not a 401: still signed in
+        except SessionInvalid:
+            raise InvalidInput("refresh_token: not a session of this account") from None
         return Response(status_code=204)
 
     # ---- invitations and accounts (admin) ----

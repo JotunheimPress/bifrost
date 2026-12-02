@@ -99,7 +99,8 @@ def test_settings_file_as_stack_db_writes_it(tmp_path):
 @pytest.mark.parametrize("text, says", [
     (None, "is missing"), ("PGHOST=postgres\n", "has no DATABASE_URL"),
     ("DATABASE_URL=mysql://x\n", "not a PostgreSQL address"),
-    ("DATABASE_URL=postgresql://x\nPGSCHEMA=a;drop\n", "not a plain schema name")])
+    ("DATABASE_URL=postgresql://x\nPGSCHEMA=a;drop\n", "not a plain schema name"),
+    ("DATABASE_URL=postgresql://bad:url:x\n", "can't be read as an address")])
 def test_bad_settings_stop_the_service_and_name_the_file(tmp_path, text, says):
     f = tmp_path / "jp_auth.env"
     if text is not None:
@@ -503,3 +504,28 @@ def test_the_image_serves_and_signs_in_an_admin(tmp_path):
             _podman("rm", "-f", "-t", "5", name, check=False)
         _podman("network", "rm", net, check=False)
         _podman("rmi", tag, check=False)
+
+
+def test_a_setup_the_database_refuses_is_a_503_not_a_crash(tmp_path, monkeypatch):
+    import bifrost.auth.server.backend as backend
+
+    def refuse(engine):
+        raise RuntimeError("permission denied for schema jp_auth")
+    monkeypatch.setattr(backend, "migrate", refuse)
+    app = create_app(write(tmp_path / "jp_auth.env", f"DATABASE_URL={NOWHERE}\n"), tmp_path / "data")
+    with TestClient(app) as client:                                   # the lifespan doesn't stop it
+        assert client.get("/api/health").json() == {"ok": False, "database": "down"}
+        r = sign_in(client, "anyone", "a good password")
+        assert r.status_code == 503 and "owns its schema" in r.json()["detail"]
+
+
+@pgtest.live
+def test_a_password_change_naming_another_session_is_a_400_not_a_sign_out(people):
+    client, store, admin, make = people
+    make("Ann")
+    make("Bo")
+    ann, bo = sign_in(client, "Ann").json(), sign_in(client, "Bo").json()
+    r = client.post(f"{AUTH}/me/password", headers=bearer(ann["access_token"]),
+                    json={"old": "a good password", "new": "a new password", "refresh_token": bo["refresh_token"]})
+    assert r.status_code == 400 and "www-authenticate" not in r.headers
+    assert sign_in(client, "Ann").status_code == 200                  # nothing changed

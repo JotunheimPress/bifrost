@@ -43,7 +43,8 @@ def _store():
 
 
 def main(argv: list[str]) -> int:
-    from ..store import StoreError
+    from ..store import StoreError, StoreUnavailable
+    from .backend import DOWN
     from .settings import SettingsError
     cmd, args = (argv[0], argv[1:]) if argv else ("serve", [])
     try:
@@ -74,6 +75,9 @@ def main(argv: list[str]) -> int:
         return 2
     except StoreError as exc:
         print(f"jp-auth: {exc.detail}", file=sys.stderr)
+        return 1
+    except StoreUnavailable:
+        print(f"jp-auth: {DOWN}", file=sys.stderr)
         return 1
     print(USAGE, file=sys.stderr)
     return 2
