@@ -34,7 +34,7 @@ Not touched: tokens, sessions, accounts, the schema (no migration), anything run
 None.
 
 ## Steps
-### [ ] S-1: The store renames and deletes projects
+### [x] S-1: The store renames and deletes projects
 - Files: `bifrost/auth/store/projects.py`, `tests/test_store_projects.py`
 - Interfaces: `rename_project(by, project_id, name) -> Project`, `delete_project(by, project_id) -> None`,
   both through `_owner()`
@@ -42,6 +42,7 @@ None.
   deletes; editor → `Forbidden`; stranger and unknown id → `NotFound`; after a delete the members are gone,
   `projects_of` no longer lists it and `project_role` is None; the audit keeps both entries
 - Needs: nothing
+- Done 2026-12-02: `BIFROST_PG_LIVE=1 .venv/bin/python -m pytest -q tests/test_store_projects.py` → 5 passed
 
 ### [ ] S-2: The routes, the contract and the OpenAPI file
 - Files: `bifrost/auth/server/routes.py`, `openapi/v1.json`, `tests/test_server.py`, `README.md`

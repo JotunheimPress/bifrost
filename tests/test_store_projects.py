@@ -95,3 +95,34 @@ def test_every_change_is_audited(store, admin, owner, person):
         assert a in actions, a
     with pytest.raises(Forbidden):
         store.audit(owner.id)
+
+
+def test_an_owner_renames_and_deletes_a_project(store, admin, owner, person):
+    p, pat, eve = store.create_project(owner.id, "Avalon"), person("Pat"), person("Eve")
+    store.set_member(owner.id, p.id, pat.id, "editor")
+    assert store.rename_project(owner.id, p.id, "  Avalon Rising ").name == "Avalon Rising"
+    assert store.projects_of(pat.id)[0][0].name == "Avalon Rising"
+    assert store.rename_project(owner.id, p.id, "Avalon Rising").name == "Avalon Rising"    # no change, no audit
+    with pytest.raises(Forbidden, match="only an owner renames a project"):
+        store.rename_project(pat.id, p.id, "Mine")
+    with pytest.raises(Forbidden, match="only an owner deletes a project"):
+        store.delete_project(pat.id, p.id)
+    for who in (eve.id, admin.id):                                              # not a member: it isn't there
+        with pytest.raises((NotFound, Forbidden)):
+            store.rename_project(who, p.id, "Theirs")
+        with pytest.raises((NotFound, Forbidden)):
+            store.delete_project(who, p.id)
+    with pytest.raises(InvalidInput):
+        store.rename_project(owner.id, p.id, "   ")
+    with pytest.raises(NotFound):
+        store.rename_project(owner.id, "no-such-project", "x")
+
+    store.delete_project(owner.id, p.id)
+    assert store.projects_of(owner.id) == [] and store.projects_of(pat.id) == []
+    assert store.project_role(pat.id, p.id) is None and store.project_role(owner.id, p.id) is None
+    with pytest.raises(NotFound):
+        store.delete_project(owner.id, p.id)
+    actions = [(e.action, e.subject) for e in store.audit(admin.id, 50)]
+    assert ("project-renamed", p.id) in actions and ("project-deleted", p.id) in actions
+    assert sum(a == ("project-renamed", p.id) for a in actions) == 1
+
