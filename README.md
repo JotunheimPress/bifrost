@@ -1,8 +1,8 @@
 # bifrost
 
 The shared Python package for the JotunheimPress services (jp-parent #9). It starts with `bifrost.auth`:
-signing and checking the tokens described in jp-parent `docs/spec-shared-auth.md`, and the account store
-behind them.
+signing and checking the tokens described in jp-parent `docs/spec-shared-auth.md`, the account store
+behind them, and `jp-auth`, the sign-in service that serves them.
 
 ## Using it
 
@@ -17,19 +17,19 @@ RUN pip install --no-cache-dir "/tmp/bifrost[fastapi]"
 A service that checks tokens:
 
 ```python
-cache = JwksCache("http://npc_maker:7865/api/v1/auth/jwks", httpx.AsyncClient())
+cache = JwksCache("http://jp-auth:8080/api/v1/auth/jwks", httpx.AsyncClient())
 install(app)                                       # problem+json answers
 @app.get("/api/v1/projects/{project_id}/things")
 async def things(project_id: str, who: Claims = Depends(caller(cache))): ...
 ```
 
 `Claims` says who is calling and for which project; what they may do is the service's to decide. Only the
-issuer (npc_maker) has a `KeyStore`.
+issuer (jp-auth) has a `KeyStore`.
 
 ## The account store (`bifrost[store]`)
 
 Accounts, sign-in sessions, invitations and project roles in the `jp_auth` schema of PostgreSQL. Only the
-issuer (npc_maker) uses it, with the `jp_auth` login from `stack db add jp_auth --in jotunheim`.
+issuer (jp-auth) uses it, with the `jp_auth` login from `stack db add jp_auth --in jotunheim`.
 
 ```python
 from bifrost.auth.store import AccountStore, migrate, open_engine
@@ -45,7 +45,31 @@ Every call that changes something takes the acting account (`by`) and checks it;
 async server, run them in a thread. Only hashes of passwords, refresh tokens and invite codes are stored.
 Decisions and limits: `docs/plan-account-store.md`.
 
+## The sign-in service, jp-auth (`bifrost[server]`)
+
+`/api/v1/auth` over the account store: sign-in, tokens, sign-out, invites, accounts, projects and their
+members. The contract is `openapi/v1.json`; decisions and limits are in `docs/plan-auth-server.md`.
+
+```bash
+stack install postgres && stack db add jp_auth --in jotunheim   # its database login, once
+./run-podman.sh                     # container jp-auth on ai-net: http://jp-auth:8080, no host port
+./run-podman.sh --publish 8090      # also http://127.0.0.1:8090 on this machine (development)
+podman exec -it jp-auth python -m bifrost.auth.server create-admin NAME     # the first admin
+podman exec -it jp-auth python -m bifrost.auth.server reset-password NAME   # a forgotten password
+```
+
+Passwords are asked for hidden, or read from stdin; never an argument. The signing key is made in
+`data/jwt/` (git-ignored, mode 600) on the first start; keep it out of shared backups. While PostgreSQL
+can't be reached, `/api/health` and the auth routes answer 503 and the service recovers by itself; after
+`stack db rotate jp_auth`, restart it. Secrets travel in request bodies only, and every answer is
+`Cache-Control: no-store`.
+
+After changing a route: `python -m bifrost.auth.server openapi > openapi/v1.json` (a test fails until
+the file matches).
+
 ## Tests
 
 `pip install -e ".[test]" && pytest`. With `BIFROST_PG_LIVE=1` the store's tests also run, on a scratch
 Postgres they start in podman (its own container, stopped by the tests; nothing else is touched).
+`BIFROST_IMAGE=1` also builds the jp-auth image and runs it against its own Postgres on a scratch
+network (never ai-net), then removes all three.

@@ -133,7 +133,7 @@ An access token is `Authorization: Bearer …`. Account routes take one without 
 - Done 2026-12-02: `BIFROST_PG_LIVE=1 pytest tests/test_server.py` → 28 passed, through HTTP only (each rule above,
   a role that isn't one refused without echoing it, a removed member's next token without a role).
 
-### [ ] S-4: The command line, the container, the record
+### [x] S-4: The command line, the container, the record
 - Files: `bifrost/auth/server/__main__.py`, `Containerfile`, `run-podman.sh`, `.containerignore`,
   `.gitignore` (`data/`), `openapi/v1.json`, `README.md`, `tests/test_server.py`
 - Interfaces: `python -m bifrost.auth.server [serve|create-admin NAME|reset-password NAME]`;
@@ -146,6 +146,10 @@ An access token is `Authorization: Bearer …`. Account routes take one without 
   `BIFROST_PG_LIVE=1` the whole suite passes while every log record is captured, and none contains a
   password, code or token used in it
 - Needs: S-3
+- Done 2026-12-02: `BIFROST_PG_LIVE=1 BIFROST_IMAGE=1 pytest tests/` → 135 passed (87 offline). The log check
+  caught an access log that printed the query string; the drift test caught a changed route summary. The image
+  test found the `[server]` extra missing `httpx` (added). `tests/test_tokens.py::test_times` read the clock at
+  import and failed once the suite ran past 10 s; it now reads it in the test.
 
 ## Likely failures
 1. FastAPI's 422 echoes the request, password included → D-7's handler → S-2
@@ -167,3 +171,10 @@ UI's job) · running it on this machine (spec S-7) · HTTPS
 - **D-12: The store gets `reset_password(name, password)`** for the command line, like `create_admin`: `update_account`
   needs an acting admin, and resetting a forgotten admin password is when there may be none. It ends the account's
   sessions, lifts any sign-in wait, sets the notice, and is audited as by "command line". (Claude)
+- **D-13: The container runs as root, like narrative_engine's and Whimsy's.** Rootless podman maps it to the
+  user, and a non-root user inside couldn't write the bind-mounted `data/` without `--userns=keep-id`. If it
+  ever runs under rootful podman or Docker, add a user and own `/data`. (Claude)
+- **D-14: The access log is the service's own** (`bifrost.auth.server.access`: method, path, status, time),
+  uvicorn's is off: uvicorn's prints the query string. (Claude)
+- **D-15: `python -m bifrost.auth.server openapi`** prints the contract, so `openapi/v1.json` is regenerated
+  with no server running. (Claude)

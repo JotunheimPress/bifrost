@@ -1,7 +1,14 @@
 """The auth service (docs/plan-auth-server.md). The contract tests need BIFROST_PG_LIVE=1."""
 from __future__ import annotations
 
+import json
+import logging
+import os
 import stat
+import subprocess
+import sys
+import uuid
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -26,14 +33,57 @@ def offline(tmp_path):
         yield client
 
 
+SECRET_KEYS = {"password", "old", "new", "new_password", "code", "refresh_token", "access_token"}
+
+
+def _secrets(doc, out):
+    if isinstance(doc, dict):
+        for k, v in doc.items():
+            if k in SECRET_KEYS and isinstance(v, str) and len(v) >= 8:
+                out.add(v)
+            _secrets(v, out)
+    elif isinstance(doc, list):
+        for v in doc:
+            _secrets(v, out)
+
+
 @pytest.fixture
 def live(tmp_path, scratch):
-    """The app on a scratch schema of the scratch Postgres."""
+    """The app on a scratch schema of the scratch Postgres. Every log record of the test is captured, and
+    none may hold a password, invite code or token the test sent or got (plan S-4, likely failure 3)."""
     cfg = write(tmp_path / "jp_auth.env", f"DATABASE_URL={pgtest.url()}\nPGSCHEMA={scratch.schema}\n")
     app = create_app(cfg, tmp_path / "data")
+    seen: set[str] = set()
+    records: list[logging.LogRecord] = []
+    keep = logging.Handler(logging.DEBUG)
+    keep.emit = records.append
+    root, level = logging.getLogger(), logging.getLogger().level
+    root.addHandler(keep)
+    root.setLevel(logging.DEBUG)
     with TestClient(app) as client:
+        plain = client.request
+
+        def request(method, url, **kw):
+            _secrets(kw.get("json"), seen)
+            r = plain(method, url, **kw)
+            try:
+                _secrets(r.json(), seen)
+            except ValueError:
+                pass
+            return r
+
+        client.request = request
         client.scratch = scratch
-        yield client
+        try:
+            yield client
+        finally:
+            root.removeHandler(keep)
+            root.setLevel(level)
+    access_lines = [r for r in records if r.name == "bifrost.auth.server.access"]
+    assert access_lines, "the access log wasn't captured, so this check proves nothing"
+    records = [r for r in records if not r.name.startswith("httpx")]   # the test's own client, not the service
+    leaked = [r.getMessage() for r in records for x in seen if x in r.getMessage() or x in str(r.args)]
+    assert not leaked, leaked
 
 
 # ---- S-1: settings, key, health, JWKS ----------------------------------------------------------
@@ -356,3 +406,100 @@ def test_projects_and_their_members(people):
     assert client.delete(f"{members}/{cy.id}", headers=a).status_code == 204
     t = client.post(f"{AUTH}/token", json={"refresh_token": t["refresh_token"], "project_id": p["id"]}).json()
     assert claims(client, t["access_token"]).role is None
+
+
+# ---- S-4: the command line, the record, the image -----------------------------------------------
+
+ROOT = Path(__file__).resolve().parents[1]
+ROUTES = {("POST", "/sign-in"), ("POST", "/token"), ("POST", "/sign-out"), ("GET", "/jwks"), ("GET", "/me"),
+          ("POST", "/me/password"), ("POST", "/invites"), ("DELETE", "/invites/{invite_id}"),
+          ("POST", "/accounts"), ("GET", "/accounts"), ("PATCH", "/accounts/{account_id}"),
+          ("POST", "/projects"), ("GET", "/projects"), ("GET", "/projects/{project_id}/members"),
+          ("PUT", "/projects/{project_id}/members/{account_id}"),
+          ("DELETE", "/projects/{project_id}/members/{account_id}")}
+
+
+def test_the_recorded_contract_is_the_code():
+    from bifrost.auth.server.__main__ import openapi
+    assert (ROOT / "openapi" / "v1.json").read_text() == openapi(), \
+        "the API changed: python -m bifrost.auth.server openapi > openapi/v1.json, and say so in the PR"
+
+
+def test_the_contract_has_every_route_and_nothing_else():
+    doc = json.loads((ROOT / "openapi" / "v1.json").read_text())
+    found = {(m.upper(), p.removeprefix(AUTH)) for p, ops in doc["paths"].items() for m in ops}
+    assert found == ROUTES
+
+
+def _cli(*args, stdin="", env=None):
+    return subprocess.run([sys.executable, "-m", "bifrost.auth.server", *args], input=stdin, capture_output=True,
+                          text=True, env={**os.environ, **(env or {})}, cwd=ROOT, timeout=60)
+
+
+def test_the_cli_names_a_missing_settings_file(tmp_path):
+    r = _cli("create-admin", "Op", stdin="admin password 9\n", env={"JP_AUTH_SETTINGS": str(tmp_path / "none.env")})
+    assert r.returncode == 2 and str(tmp_path / "none.env") in r.stderr
+    assert _cli("create-admin").returncode == 2 and "create-admin NAME" in _cli("create-admin").stderr
+
+
+@pgtest.live
+def test_create_admin_and_reset_from_the_command_line(live, tmp_path):
+    env = {"JP_AUTH_SETTINGS": str(tmp_path / "jp_auth.env")}
+    r = _cli("create-admin", "Op", stdin="admin password 9\n", env=env)
+    assert r.returncode == 0 and "admin password 9" not in r.stdout + r.stderr, r.stderr
+    body = sign_in(live, "Op", "admin password 9").json()
+    assert body["account"]["is_admin"] is True
+    assert _cli("reset-password", "op", stdin="a password reset\n", env=env).returncode == 0
+    assert sign_in(live, "Op", "a password reset").json()["password_reset_notice"] is True
+    r = _cli("reset-password", "Nobody", stdin="a password reset\n", env=env)
+    assert r.returncode == 1 and "no account" in r.stderr
+
+
+IMAGE_TEST = pytest.mark.skipif(os.environ.get("BIFROST_IMAGE") != "1",
+                                reason="builds the jp-auth image: BIFROST_IMAGE=1")
+
+
+def _podman(*args, stdin=None, check=True):
+    r = subprocess.run(["podman", *args], input=stdin, capture_output=True, text=True, timeout=600)
+    if check and r.returncode:
+        raise AssertionError(f"podman {' '.join(args[:2])}: {r.stdout}{r.stderr}")
+    return r
+
+
+@IMAGE_TEST
+def test_the_image_serves_and_signs_in_an_admin(tmp_path):
+    """On a scratch network with its own Postgres: never ai-net, never the real database."""
+    tag, net = "localhost/jp-auth:test", f"bifrost-imgtest-{uuid.uuid4().hex[:8]}"
+    db, svc = f"{net}-db", f"{net}-auth"
+    _podman("build", "--format", "docker", "-t", tag, "-f", str(ROOT / "Containerfile"), str(ROOT))
+    _podman("network", "create", net)
+    try:
+        _podman("run", "-d", "--name", db, "--network", net, "-e", "POSTGRES_PASSWORD=t", pgtest.IMAGE)
+        settings = write(tmp_path / "jp_auth.env", f"DATABASE_URL=postgresql://postgres:t@{db}:5432/postgres\n")
+        (tmp_path / "data").mkdir()
+        _podman("run", "-d", "--name", svc, "--network", net, "-v", f"{tmp_path / 'data'}:/data:Z",
+                "-v", f"{settings}:/run/jp-auth/jp_auth.env:ro,Z", tag)
+        probe = ("import json,sys,time,urllib.request as u\n"
+                 "for _ in range(60):\n"
+                 "    try:\n"
+                 "        if u.urlopen('http://127.0.0.1:8080/api/health', timeout=2).status == 200: break\n"
+                 "    except Exception: time.sleep(1)\n"
+                 "else: sys.exit('never healthy')\n")
+        if _podman("exec", svc, "python", "-c", probe, check=False).returncode:
+            raise AssertionError("jp-auth never became healthy:\n" + _podman("logs", svc, check=False).stderr[-3000:])
+        _podman("exec", "-i", svc, "python", "-m", "bifrost.auth.server", "create-admin", "Op",
+                stdin="admin password 9\n")
+        signin = ("import json,urllib.request as u\n"
+                  "r=u.Request('http://127.0.0.1:8080/api/v1/auth/sign-in',method='POST',"
+                  "data=json.dumps({'name':'Op','password':'admin password 9'}).encode(),"
+                  "headers={'Content-Type':'application/json'})\n"
+                  "print(json.load(u.urlopen(r))['account']['is_admin'])\n")
+        assert _podman("exec", svc, "python", "-c", signin).stdout.strip() == "True"
+        assert (tmp_path / "data" / "jwt" / "signing.pem").exists()
+        logs = _podman("logs", svc).stdout + _podman("logs", svc).stderr
+        assert "admin password 9" not in logs
+    finally:
+        for name in (svc, db):
+            _podman("rm", "-f", "-t", "5", name, check=False)
+        _podman("network", "rm", net, check=False)
+        _podman("rmi", tag, check=False)
