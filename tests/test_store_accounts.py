@@ -221,3 +221,22 @@ def test_no_secret_is_stored(store, admin, person, scratch):
         row[0] for row in scratch.sql("select hash from refresh_tokens")}
     audit = " ".join(str(row) for row in scratch.sql("select * from audit"))
     assert not any(h in audit for h in hashes) and "scrypt$" not in audit
+
+
+def test_the_owner_resets_a_password_from_the_command_line(store, person):
+    ann = person("Ann")
+    s = store.sign_in("Ann", "a good password")
+    for _ in range(5):
+        with pytest.raises(BadCredentials):
+            store.sign_in("Ann", "not the password")
+    store.reset_password("ANN", "a fresh password")
+    with pytest.raises(SessionInvalid):
+        store.refresh(s.refresh_token)
+    again = store.sign_in("Ann", "a fresh password")              # no wait left, and the notice once
+    assert again.account.id == ann.id and again.password_reset_notice
+    with pytest.raises(NotFound):
+        store.reset_password("Nobody", "a fresh password")
+    with pytest.raises(InvalidInput):
+        store.reset_password("Ann", "short")
+    actions = [e.action for e in store.audit(store.create_admin("Op", "admin password 1").id)]
+    assert "password-reset" in actions

@@ -163,3 +163,7 @@ API keys and `/key-token` (spec D-11) · key rotation by route · an audit route
 UI's job) · running it on this machine (spec S-7) · HTTPS
 
 ## Decided while building
+
+- **D-12: The store gets `reset_password(name, password)`** for the command line, like `create_admin`: `update_account`
+  needs an acting admin, and resetting a forgotten admin password is when there may be none. It ends the account's
+  sessions, lifts any sign-in wait, sets the notice, and is audited as by "command line". (Claude)
