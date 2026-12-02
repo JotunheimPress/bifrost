@@ -99,3 +99,16 @@ def test_junk_is_refused(store):
     for junk in ("", "x" * 5000, None, 3):
         with pytest.raises(SessionInvalid):
             store.refresh(junk)
+
+
+def test_an_old_token_signs_nobody_out(store, person, scratch):
+    person("Pat")
+    live = store.sign_in("Pat", "a good password")
+    old = store.sign_in("Pat", "a good password")
+    store.refresh(old.refresh_token)
+    age(scratch, old.refresh_token, "replaced_at", "31 seconds")              # replaced long ago
+    gone = store.sign_in("Pat", "a good password")
+    store.sign_out(gone.refresh_token)                                         # revoked
+    for t in (old.refresh_token, gone.refresh_token):
+        assert not store.sign_out(t, all=True)
+    assert store.refresh(live.refresh_token).account.name == "Pat"
