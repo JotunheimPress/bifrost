@@ -409,13 +409,44 @@ def test_projects_and_their_members(people):
     assert claims(client, t["access_token"]).role is None
 
 
+@pgtest.live
+def test_an_owner_renames_and_deletes_a_project(people):
+    """plan-project-rename-delete.md S-2."""
+    client, store, admin, make = people
+    ann, _ = make("Ann", projects=True)
+    bo, _ = make("Bo")
+    make("Cy")
+    a, b, c = as_(client, "Ann"), as_(client, "Bo"), as_(client, "Cy")
+    p = client.post(f"{AUTH}/projects", headers=a, json={"name": "The Town"}).json()["project"]
+    url = f"{AUTH}/projects/{p['id']}"
+    assert client.put(f"{url}/members/{bo.id}", headers=a, json={"role": "editor"}).status_code == 204
+    r = client.patch(url, headers=a, json={"name": " The City "})
+    assert r.status_code == 200 and r.json()["project"]["name"] == "The City"
+    assert client.get(f"{AUTH}/projects", headers=b).json()["projects"][0]["name"] == "The City"
+    for method in ("patch", "delete"):
+        kw = {"json": {"name": "Mine"}} if method == "patch" else {}
+        r = getattr(client, method)(url, headers=b, **kw)                        # an editor
+        assert r.status_code == 403 and problem_type(r) == "forbidden"
+        r = getattr(client, method)(url, headers=c, **kw)                        # not a member
+        assert r.status_code == 404 and problem_type(r) == "not-found"
+        r = getattr(client, method)(f"{AUTH}/projects/no-such", headers=a, **kw)
+        assert r.status_code == 404
+    r = client.patch(url, headers=a, json={"name": "  "})
+    assert r.status_code == 400 and problem_type(r) == "invalid-request"
+    assert client.delete(url, headers=a).status_code == 204
+    assert client.get(f"{AUTH}/projects", headers=a).json()["projects"] == []
+    assert client.get(f"{AUTH}/projects", headers=b).json()["projects"] == []
+    assert client.delete(url, headers=a).status_code == 404
+
+
 # ---- S-4: the command line, the record, the image -----------------------------------------------
 
 ROOT = Path(__file__).resolve().parents[1]
 ROUTES = {("POST", "/sign-in"), ("POST", "/token"), ("POST", "/sign-out"), ("GET", "/jwks"), ("GET", "/me"),
           ("POST", "/me/password"), ("POST", "/invites"), ("DELETE", "/invites/{invite_id}"),
           ("POST", "/accounts"), ("GET", "/accounts"), ("PATCH", "/accounts/{account_id}"),
-          ("POST", "/projects"), ("GET", "/projects"), ("GET", "/projects/{project_id}/members"),
+          ("POST", "/projects"), ("GET", "/projects"), ("PATCH", "/projects/{project_id}"),
+          ("DELETE", "/projects/{project_id}"), ("GET", "/projects/{project_id}/members"),
           ("PUT", "/projects/{project_id}/members/{account_id}"),
           ("DELETE", "/projects/{project_id}/members/{account_id}")}
 

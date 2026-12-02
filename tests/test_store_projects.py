@@ -95,3 +95,49 @@ def test_every_change_is_audited(store, admin, owner, person):
         assert a in actions, a
     with pytest.raises(Forbidden):
         store.audit(owner.id)
+
+
+def test_an_owner_renames_and_deletes_a_project(store, admin, owner, person):
+    p, pat, eve = store.create_project(owner.id, "Avalon"), person("Pat"), person("Eve")
+    store.set_member(owner.id, p.id, pat.id, "editor")
+    assert store.rename_project(owner.id, p.id, "  Avalon Rising ").name == "Avalon Rising"
+    assert store.projects_of(pat.id)[0][0].name == "Avalon Rising"
+    assert store.rename_project(owner.id, p.id, "Avalon Rising").name == "Avalon Rising"    # no change, no audit
+    with pytest.raises(Forbidden, match="only an owner renames a project"):
+        store.rename_project(pat.id, p.id, "Mine")
+    with pytest.raises(Forbidden, match="only an owner deletes a project"):
+        store.delete_project(pat.id, p.id)
+    for who in (eve.id, admin.id):                                              # not a member: it isn't there
+        with pytest.raises(NotFound):
+            store.rename_project(who, p.id, "Theirs")
+        with pytest.raises(NotFound):
+            store.rename_project(who, p.id, "   ")                              # who may, before what they sent
+        with pytest.raises(NotFound):
+            store.delete_project(who, p.id)
+    with pytest.raises(Forbidden):
+        store.rename_project(pat.id, p.id, "   ")
+    with pytest.raises(InvalidInput):
+        store.rename_project(owner.id, p.id, "   ")
+    with pytest.raises(NotFound):
+        store.rename_project(owner.id, "no-such-project", "x")
+
+    import sqlalchemy as sa                                                     # no store method makes keys yet
+    from bifrost.auth.store.db import api_keys
+    with store.db.tx() as c:
+        c.execute(sa.insert(api_keys).values(id="k1", hash="h1", project_id=p.id, created_by=owner.id))
+        c.execute(sa.insert(api_keys).values(id="k2", hash="h2", project_id=p.id, created_by=owner.id,
+                                             revoked_at=sa.func.now()))
+    store.delete_project(owner.id, p.id)
+    with store.db.tx() as c:
+        assert c.scalar(sa.select(sa.func.count()).select_from(api_keys)) == 0
+    assert store.projects_of(owner.id) == [] and store.projects_of(pat.id) == []
+    assert store.project_role(pat.id, p.id) is None and store.project_role(owner.id, p.id) is None
+    with pytest.raises(NotFound):
+        store.delete_project(owner.id, p.id)
+    entries = store.audit(admin.id, 50)
+    gone = next(e for e in entries if e.action == "project-deleted")
+    assert gone.detail == {"name": "Avalon Rising", "members": sorted([owner.id, pat.id]), "api_keys": ["k1"]}
+    actions = [(e.action, e.subject) for e in entries]
+    assert ("project-renamed", p.id) in actions and ("project-deleted", p.id) in actions
+    assert sum(a == ("project-renamed", p.id) for a in actions) == 1
+
