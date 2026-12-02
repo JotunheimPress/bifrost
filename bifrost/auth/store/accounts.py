@@ -91,13 +91,13 @@ class AccountsMixin(StoreBase):
         try:
             key = clean_name(name)[1]
         except InvalidInput:
-            passwords.waste()
+            self._unknown_name()
             raise BadCredentials("wrong name or password") from None
         with self.db.tx() as c:
             row = c.execute(sa.select(accounts.c.id, accounts.c.password, sa.func.coalesce(sa.func.ceil(sa.extract(
                 "epoch", accounts.c.wait_until - sa.func.now())), 0).label("wait")).where(accounts.c.name_key == key)).first()
         if row is None:
-            passwords.waste()
+            self._unknown_name()
             raise BadCredentials("wrong name or password")
         if row.wait > 0:
             raise TooManyAttempts(int(row.wait))
@@ -127,6 +127,12 @@ class AccountsMixin(StoreBase):
         if outcome == "disabled":
             raise Disabled("this account is disabled")
         return outcome
+
+    def _unknown_name(self) -> None:
+        """The same work as a wrong password: one scrypt and one write, so timing doesn't tell names that exist."""
+        passwords.waste()
+        with self.db.tx() as c:
+            self._audit(c, None, "sign-in-failed", "")
 
     # ---- reading and managing ----
     def account(self, account_id: str) -> Optional[Account]:

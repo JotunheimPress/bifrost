@@ -142,7 +142,7 @@ def test_refusals_take_the_same_time(store, admin, person):
             store.sign_in(name, "wrong password")
         return time.perf_counter() - t
     samples = {"unknown": [], "wrong": [], "disabled": []}
-    for _ in range(4):                                       # 4 each: under the waits
+    for _ in range(4):                                       # 4 each: under the waits (from the 5th)
         for case, name in (("unknown", "Nobody"), ("wrong", "Pat"), ("disabled", "Dis")):
             samples[case].append(took(name))
     med = {k: statistics.median(v) for k, v in samples.items()}

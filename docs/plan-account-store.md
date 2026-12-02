@@ -142,3 +142,6 @@ password recovery · deleting accounts
 - **D-15: Added `projects_of(account_id)`,** which S-3's token route needs to offer a choice of project. (Claude)
 - **D-16: An admin can't disable their own account,** so the last admin can't lock everyone out by mistake. (Claude)
 - **D-17: Failed sign-ins are in the audit log** (the account, never the password tried). (Claude)
+- **D-18: An unknown name also writes a `sign-in-failed` audit row** (with no subject). A wrong password writes one,
+  and the extra write was measurable (~4 ms of ~20 ms), enough to tell names that exist; the timing test caught it
+  in 1 run of 7. Since then: 15 of 15. (Claude)
