@@ -44,7 +44,7 @@ None.
 - Needs: nothing
 - Done 2026-12-02: `BIFROST_PG_LIVE=1 .venv/bin/python -m pytest -q tests/test_store_projects.py` → 5 passed
 
-### [ ] S-2: The routes, the contract and the OpenAPI file
+### [x] S-2: The routes, the contract and the OpenAPI file
 - Files: `bifrost/auth/server/routes.py`, `openapi/v1.json`, `tests/test_server.py`, `README.md`
 - Interfaces: `PATCH /api/v1/auth/projects/{project_id}` `{name}` → `{project}`;
   `DELETE /api/v1/auth/projects/{project_id}` → 204
@@ -52,6 +52,9 @@ None.
   `BIFROST_PG_LIVE=1 .venv/bin/python -m pytest -q tests/test_server.py`: each route as owner, editor,
   stranger and unknown id; a blank name → 400 `invalid-request`
 - Needs: S-1
+- Done 2026-12-02: `.venv/bin/python -m pytest -q` → 89 passed, 52 skipped; `BIFROST_PG_LIVE=1` → 140 passed,
+  1 skipped (the image build, `BIFROST_IMAGE=1`, skipped before too). `openapi/v1.json` regenerated with
+  `python -m bifrost.auth.server openapi`. The README lists no routes, so it didn't change.
 
 ## Likely failures
 1. Two owners: one deletes while the other renames → `_owner()` holds the row; the rename then gets 404 → S-1

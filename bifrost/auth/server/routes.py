@@ -228,6 +228,17 @@ def router(backend: Optional[Backend], keys: Optional[KeyStore]) -> APIRouter:
         return Projects(projects=[ProjectRole(id=p.id, name=p.name, created_at=p.created_at, role=role)
                                   for p, role in store().projects_of(acct.id)])
 
+    @r.patch("/projects/{project_id}", summary="Rename a project (owner)", response_model=OneProject)
+    def rename_project(project_id: str, body: ProjectBody, acct: Account = Depends(signed_in)) -> OneProject:
+        p = store().rename_project(acct.id, project_id, body.name)
+        return OneProject(project=ProjectOut(id=p.id, name=p.name, created_at=p.created_at))
+
+    @r.delete("/projects/{project_id}", status_code=204,
+              summary="Delete a project and its members (owner); its tokens run out by themselves")
+    def delete_project(project_id: str, acct: Account = Depends(signed_in)) -> Response:
+        store().delete_project(acct.id, project_id)
+        return Response(status_code=204)
+
     @r.get("/projects/{project_id}/members", summary="A project's members (owner)", response_model=Members)
     def members(project_id: str, acct: Account = Depends(signed_in)) -> Members:
         return Members(members=[MemberOut(account_id=m.account_id, name=m.name, role=m.role)
