@@ -5,13 +5,17 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "bifrost"
 version = "0.1.0"
-description = "Shared package for the JotunheimPress services: auth tokens."
+description = "Shared package for the JotunheimPress services: auth tokens and the account store."
 requires-python = ">=3.12"
 dependencies = ["pyjwt[crypto]>=2.10,<3"]
 
 [project.optional-dependencies]
 fastapi = ["fastapi>=0.104", "httpx>=0.25"]
-test = ["pytest>=8", "fastapi>=0.104", "httpx>=0.25"]
+store = ["sqlalchemy>=2.0,<3", "alembic>=1.13,<2", "psycopg[binary]>=3.2,<4"]
+test = ["pytest>=8", "fastapi>=0.104", "httpx>=0.25", "sqlalchemy>=2.0,<3", "alembic>=1.13,<2", "psycopg[binary]>=3.2,<4"]
 
 [tool.setuptools]
-packages = ["bifrost", "bifrost.auth"]
+packages = ["bifrost", "bifrost.auth", "bifrost.auth.store"]
+
+[tool.setuptools.package-data]
+"bifrost.auth.store" = ["migrations/*.py", "migrations/versions/*.py"]
