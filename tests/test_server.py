@@ -269,3 +269,90 @@ def test_a_token_in_the_query_string_is_not_read(people):
     make("Ann")
     token = sign_in(client, "Ann").json()["access_token"]
     assert client.get(f"{AUTH}/me?access_token={token}").status_code == 401
+
+
+# ---- S-3: invitations, accounts, projects -------------------------------------------------------
+
+def as_(client, name, password="a good password"):
+    return bearer(sign_in(client, name, password).json()["access_token"])
+
+
+@pgtest.live
+def test_only_an_admin_manages_accounts(people):
+    client, store, admin, make = people
+    ann, _ = make("Ann")
+    a, root = as_(client, "Ann"), as_(client, "Root Admin", "admin password 1")
+    for method, path, body in (("post", "/invites", None), ("get", "/accounts", None),
+                               ("patch", f"/accounts/{ann.id}", {"disabled": True})):
+        r = client.request(method.upper(), AUTH + path, headers=a, json=body)
+        assert r.status_code == 403 and problem_type(r) == "forbidden", path
+    names = [x["name"] for x in client.get(f"{AUTH}/accounts", headers=root).json()["accounts"]]
+    assert names == ["Ann", "Root Admin"]
+    r = client.patch(f"{AUTH}/accounts/{ann.id}", headers=root, json={"disabled": True})
+    assert r.status_code == 200 and r.json()["account"]["disabled"] is True
+    assert client.patch(f"{AUTH}/accounts/nobody", headers=root, json={"disabled": True}).status_code == 404
+
+
+@pgtest.live
+def test_an_invite_code_works_once(people):
+    client, store, admin, make = people
+    root = as_(client, "Root Admin", "admin password 1")
+    inv = client.post(f"{AUTH}/invites", headers=root)
+    assert inv.status_code == 201
+    code = inv.json()["code"]
+    new = {"code": code, "name": "Cara", "password": "cara's password"}
+    r = client.post(f"{AUTH}/accounts", json=new)
+    assert r.status_code == 201 and r.json()["account"]["name"] == "Cara"
+    r = client.post(f"{AUTH}/accounts", json={**new, "name": "Cara Two"})
+    assert r.status_code == 400 and problem_type(r) == "invalid-request"
+    revoked = client.post(f"{AUTH}/invites", headers=root).json()
+    assert client.delete(f"{AUTH}/invites/{revoked['id']}", headers=root).status_code == 204
+    assert client.post(f"{AUTH}/accounts", json={**new, "code": revoked["code"], "name": "Dee"}).status_code == 400
+    assert client.delete(f"{AUTH}/invites/{revoked['id']}", headers=root).status_code == 404
+    taken = client.post(f"{AUTH}/accounts", json={**new, "code": client.post(f"{AUTH}/invites", headers=root)
+                                                  .json()["code"], "name": "CARA"})
+    assert taken.status_code == 409 and problem_type(taken) == "conflict"
+
+
+@pgtest.live
+def test_an_admins_reset_is_told_at_the_next_sign_in(people):
+    client, store, admin, make = people
+    ann, _ = make("Ann")
+    root = as_(client, "Root Admin", "admin password 1")
+    assert client.patch(f"{AUTH}/accounts/{ann.id}", headers=root, json={"new_password": "reset by admin"}).status_code == 200
+    assert sign_in(client, "Ann").status_code == 401
+    assert sign_in(client, "Ann", "reset by admin").json()["password_reset_notice"] is True
+    assert sign_in(client, "Ann", "reset by admin").json()["password_reset_notice"] is False
+
+
+@pgtest.live
+def test_projects_and_their_members(people):
+    client, store, admin, make = people
+    ann, _ = make("Ann", projects=True)
+    bo, _ = make("Bo")
+    cy, _ = make("Cy")
+    a, b, c = as_(client, "Ann"), as_(client, "Bo"), as_(client, "Cy")
+    root = as_(client, "Root Admin", "admin password 1")
+    r = client.post(f"{AUTH}/projects", headers=b, json={"name": "Bo's"})
+    assert r.status_code == 403 and problem_type(r) == "forbidden"
+    p = client.post(f"{AUTH}/projects", headers=a, json={"name": "The Town"}).json()["project"]
+    members = f"{AUTH}/projects/{p['id']}/members"
+    assert client.put(f"{members}/{bo.id}", headers=a, json={"role": "editor"}).status_code == 204
+    assert [(m["name"], m["role"]) for m in client.get(members, headers=a).json()["members"]] == \
+        [("Ann", "owner"), ("Bo", "editor")]
+    assert client.get(members, headers=b).status_code == 403                      # a member, not owner
+    for outsider in (c, root):                                                    # admin opens no project
+        r = client.get(members, headers=outsider)
+        assert r.status_code == 404 and problem_type(r) == "not-found"
+    r = client.delete(f"{members}/{ann.id}", headers=a)
+    assert r.status_code == 409 and problem_type(r) == "conflict"                 # the last owner
+    r = client.put(f"{members}/{bo.id}", headers=a, json={"role": "boss"})
+    assert r.status_code == 400 and "boss" not in r.text
+    assert client.get(f"{AUTH}/projects", headers=b).json()["projects"][0]["role"] == "editor"
+    rt = sign_in(client, "Cy").json()["refresh_token"]
+    assert client.put(f"{members}/{cy.id}", headers=a, json={"role": "tester"}).status_code == 204
+    t = client.post(f"{AUTH}/token", json={"refresh_token": rt, "project_id": p["id"]}).json()
+    assert claims(client, t["access_token"]).role == "tester"
+    assert client.delete(f"{members}/{cy.id}", headers=a).status_code == 204
+    t = client.post(f"{AUTH}/token", json={"refresh_token": t["refresh_token"], "project_id": p["id"]}).json()
+    assert claims(client, t["access_token"]).role is None

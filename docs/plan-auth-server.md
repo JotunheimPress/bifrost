@@ -121,7 +121,7 @@ An access token is `Authorization: Bearer …`. Account routes take one without 
   with what to check, a token in the query string not read). Removing the disabled check, the project role or the
   validation handler each made a test fail.
 
-### [ ] S-3: Invitations, accounts, projects
+### [x] S-3: Invitations, accounts, projects
 - Files: `bifrost/auth/server/routes.py`, `tests/test_server.py`
 - Interfaces: `/invites…`, `/accounts…`, `/projects…`
 - Check (live): only an admin invites, lists, disables, resets; a code works once, a revoked or used one is
@@ -130,6 +130,8 @@ An access token is `Authorization: Bearer …`. Account routes take one without 
   isn't owner 403; the last owner can't leave (409); an admin opens no project; a new member's next
   `/token` carries the role
 - Needs: S-2
+- Done 2026-12-02: `BIFROST_PG_LIVE=1 pytest tests/test_server.py` → 28 passed, through HTTP only (each rule above,
+  a role that isn't one refused without echoing it, a removed member's next token without a role).
 
 ### [ ] S-4: The command line, the container, the record
 - Files: `bifrost/auth/server/__main__.py`, `Containerfile`, `run-podman.sh`, `.containerignore`,
