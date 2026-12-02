@@ -43,10 +43,12 @@ def test_round_trip():
 
 
 def test_times():
-    assert verify(raw({**GOOD, "iat": NOW - 900, "exp": NOW - 20}), PUB)           # within the leeway
-    assert "expired" in str(refused(raw({**GOOD, "iat": NOW - 900, "exp": NOW - 60})))
-    assert "clocks" in str(refused(raw({**GOOD, "iat": NOW + 300, "exp": NOW + 600})))
-    assert "lifetime" in str(refused(raw({**GOOD, "exp": NOW + 3600})))
+    now = int(time.time())             # not NOW: the suite may run long after this file was imported
+    good = {**GOOD, "iat": now, "exp": now + 600}
+    assert verify(raw({**good, "iat": now - 900, "exp": now - 20}), PUB)           # within the leeway
+    assert "expired" in str(refused(raw({**good, "iat": now - 900, "exp": now - 60})))
+    assert "clocks" in str(refused(raw({**good, "iat": now + 300, "exp": now + 600})))
+    assert "lifetime" in str(refused(raw({**good, "exp": now + 3600})))
 
 
 @pytest.mark.parametrize("change", [

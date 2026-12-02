@@ -1,0 +1,13 @@
+data/
+.venv/
+.git/
+.pytest_cache/
+**/__pycache__/
+*.egg-info/
+build/
+dist/
+docs/
+tests/
+openapi/
+Containerfile
+run-podman.sh

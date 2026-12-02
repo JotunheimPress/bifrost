@@ -50,6 +50,20 @@ class AccountsMixin(StoreBase):
             self._audit(c, None, "account-created", acct.id, admin=True)
             return acct
 
+    def reset_password(self, name: str, password: str) -> Account:
+        """For the machine's owner, from the command line, like `create_admin`: a new password for a named account,
+        told to the person at their next sign-in. Its sessions end and any sign-in wait is lifted."""
+        key, stored = clean_name(name)[1], passwords.make(_password(password))
+        with self.db.tx() as c:
+            row = c.execute(sa.update(accounts).where(accounts.c.name_key == key).values(
+                password=stored, password_reset_notice=True, failed_signins=0, wait_until=None)
+                .returning(*accounts.c)).first()
+            if row is None:
+                raise NotFound("no account with that name")
+            self._end_sessions(c, row.id)
+            self._audit(c, None, "password-reset", row.id, by="command line")
+            return Account.of(row)
+
     def create_invite(self, by: str) -> tuple[Invite, str]:
         """A single-use sign-up code. The code is returned once; only its hash is kept."""
         code = new_secret()
