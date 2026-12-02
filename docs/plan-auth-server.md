@@ -107,7 +107,7 @@ An access token is `Authorization: Bearer …`. Account routes take one without 
 - Done 2026-12-02: `pytest tests/test_server.py` → 10 passed; with `BIFROST_PG_LIVE=1`, health goes down and comes back
   without a restart. The 503 of an auth route is checked in S-2, the first route that needs the database.
 
-### [ ] S-2: Sign-in and sessions
+### [x] S-2: Sign-in and sessions
 - Files: `bifrost/auth/server/routes.py`, `bifrost/auth/fastapi.py` (D-8's types), `tests/test_server.py`
 - Interfaces: `/sign-in`, `/token`, `/sign-out`, `/me`, `/me/password`; D-7's validation handler
 - Values: access tokens from `Claims.new`, 15 minutes; D-5, D-6
@@ -117,6 +117,9 @@ An access token is `Authorization: Bearer …`. Account routes take one without 
   disabled account's access token refused on `/me`; a password change keeps only the given session; a bad
   body is a 400 whose text doesn't contain the password sent
 - Needs: S-1
+- Done 2026-12-02: `BIFROST_PG_LIVE=1 pytest tests/test_server.py` → 24 passed (each case above, an auth route's 503
+  with what to check, a token in the query string not read). Removing the disabled check, the project role or the
+  validation handler each made a test fail.
 
 ### [ ] S-3: Invitations, accounts, projects
 - Files: `bifrost/auth/server/routes.py`, `tests/test_server.py`
