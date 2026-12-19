@@ -73,3 +73,7 @@ the file matches).
 Postgres they start in podman (its own container, stopped by the tests; nothing else is touched).
 `BIFROST_IMAGE=1` also builds the jp-auth image and runs it against its own Postgres on a scratch
 network (never ai-net), then removes all three.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
