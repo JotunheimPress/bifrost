@@ -22,10 +22,18 @@ def owner(store, admin, person):
 def test_only_those_allowed_create_projects(store, admin, owner, person):
     p = store.create_project(owner.id, "  Avalon ")
     assert p.name == "Avalon" and store.project_role(owner.id, p.id) == "owner"
-    for who in (person("Pat").id, admin.id):                                   # admin opens no project (spec D-4)
+    store.update_account(admin.id, admin.id, can_create_projects=False)
+    for who in (person("Pat").id, admin.id):                                   # being admin isn't enough
         with pytest.raises(Forbidden):
             store.create_project(who, "Mine")
     assert store.projects_of(owner.id) == [(p, "owner")]
+
+
+
+def test_an_admin_from_the_command_line_creates_projects_but_opens_no_one_elses(store, admin, owner):
+    mine, theirs = store.create_project(admin.id, "Mine"), store.create_project(owner.id, "Avalon")
+    assert admin.can_create_projects and store.projects_of(admin.id) == [(mine, "owner")]
+    assert store.project_role(admin.id, theirs.id) is None                     # spec D-4
 
 
 def test_members(store, admin, owner, person):

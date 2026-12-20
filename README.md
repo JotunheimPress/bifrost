@@ -54,7 +54,7 @@ members. The contract is `openapi/v1.json`; decisions and limits are in `docs/pl
 stack install postgres && stack db add jp_auth --in jotunheim   # its database login, once
 ./run-podman.sh                     # container jp-auth on ai-net: http://jp-auth:8080, no host port
 ./run-podman.sh --publish 8090      # also http://127.0.0.1:8090 on this machine (development)
-podman exec -it jp-auth python -m bifrost.auth.server create-admin NAME     # the first admin
+podman exec -it jp-auth python -m bifrost.auth.server create-admin NAME     # the first admin; may create projects
 podman exec -it jp-auth python -m bifrost.auth.server reset-password NAME   # a forgotten password
 ```
 
