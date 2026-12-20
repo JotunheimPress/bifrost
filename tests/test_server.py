@@ -480,7 +480,7 @@ def test_create_admin_and_reset_from_the_command_line(live, tmp_path):
     r = _cli("create-admin", "Op", stdin="admin password 9\n", env=env)
     assert r.returncode == 0 and "admin password 9" not in r.stdout + r.stderr, r.stderr
     body = sign_in(live, "Op", "admin password 9").json()
-    assert body["account"]["is_admin"] is True
+    assert body["account"]["is_admin"] is True and body["account"]["can_create_projects"] is True
     assert _cli("reset-password", "op", stdin="a password reset\n", env=env).returncode == 0
     assert sign_in(live, "Op", "a password reset").json()["password_reset_notice"] is True
     r = _cli("reset-password", "Nobody", stdin="a password reset\n", env=env)

@@ -33,8 +33,9 @@ def _password(password: object) -> str:
 class AccountsMixin(StoreBase):
     # ---- making accounts ----
     def _insert_account(self, c: sa.Connection, name_key: tuple[str, str], stored: str, *, is_admin: bool = False,
-                        account_id: Optional[str] = None, created_at=None) -> Account:
-        values = dict(id=account_id or new_id(), name=name_key[0], name_key=name_key[1], password=stored, is_admin=is_admin)
+                        can_create_projects: bool = False, account_id: Optional[str] = None, created_at=None) -> Account:
+        values = dict(id=account_id or new_id(), name=name_key[0], name_key=name_key[1], password=stored, is_admin=is_admin,
+                      can_create_projects=can_create_projects)
         if created_at is not None:
             values["created_at"] = created_at
         row = c.execute(insert(accounts).values(**values).on_conflict_do_nothing().returning(*accounts.c)).first()
@@ -43,11 +44,12 @@ class AccountsMixin(StoreBase):
         return Account.of(row)
 
     def create_admin(self, name: str, password: str) -> Account:
-        """For the machine's owner, from the command line: an admin account, no invite needed."""
+        """For the machine's owner, from the command line: an admin account, no invite needed. It may create projects:
+        otherwise the first admin of a new install can't use any frontend until it finds where to allow itself."""
         key, stored = clean_name(name), passwords.make(_password(password))
         with self.db.tx() as c:
-            acct = self._insert_account(c, key, stored, is_admin=True)
-            self._audit(c, None, "account-created", acct.id, admin=True)
+            acct = self._insert_account(c, key, stored, is_admin=True, can_create_projects=True)
+            self._audit(c, None, "account-created", acct.id, admin=True, can_create_projects=True)
             return acct
 
     def reset_password(self, name: str, password: str) -> Account:

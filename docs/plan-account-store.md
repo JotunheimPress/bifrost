@@ -105,7 +105,8 @@ Accounts are never deleted (disable instead), so audit rows and libraries keep t
   `set_member(by, project_id, account_id, role)`, `remove_member(by, project_id, account_id)`,
   `members(by, project_id)`, `audit(by, limit)`
 - Values: only `can_create_projects` creates; only `owner` manages members; the last owner can't be removed
-  or demoted; admin opens no project (spec D-4)
+  or demoted; admin opens no project (spec D-4). Since
+  2026-12-20 `create_admin` gives the account `can_create_projects`, so a new install's first admin can play
 - Check: each rule, including an admin refused; an audit row for every change in S-2 to S-4
 - Needs: S-2
 - Done 2026-12-02: `tests/test_store_projects.py` passes: each rule, two last owners leaving at once, an audit row for every kind of change.
