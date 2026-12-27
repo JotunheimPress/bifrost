@@ -65,6 +65,19 @@
             ],
             "title": "Disabled"
           },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
           "new_password": {
             "anyOf": [
               {
@@ -96,6 +109,34 @@
           "accounts"
         ],
         "title": "Accounts",
+        "type": "object"
+      },
+      "AddAccountBody": {
+        "additionalProperties": false,
+        "properties": {
+          "can_create_projects": {
+            "default": false,
+            "title": "Can Create Projects",
+            "type": "boolean"
+          },
+          "name": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "password"
+        ],
+        "title": "AddAccountBody",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -630,7 +671,91 @@
         ]
       }
     },
+    "/api/v1/auth/accounts/new": {
+      "post": {
+        "operationId": "add_account_api_v1_auth_accounts_new_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddAccountBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Make someone's account, no invite needed (admin)",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/v1/auth/accounts/{account_id}": {
+      "delete": {
+        "operationId": "delete_account_api_v1_auth_accounts__account_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete an account, its sessions and the projects it has to itself (admin)",
+        "tags": [
+          "auth"
+        ]
+      },
       "patch": {
         "operationId": "update_account_api_v1_auth_accounts__account_id__patch",
         "parameters": [
@@ -681,7 +806,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Disable, enable, reset, or let create projects (admin)",
+        "summary": "Rename, disable, enable, reset, or let create projects (admin)",
         "tags": [
           "auth"
         ]

@@ -88,7 +88,14 @@ class NewAccountBody(Body):
     password: str = Text
 
 
+class AddAccountBody(Body):
+    name: str = Text
+    password: str = Text
+    can_create_projects: bool = False
+
+
 class AccountPatch(Body):
+    name: Optional[str] = Field(None, min_length=1, max_length=4096)
     disabled: Optional[bool] = None
     can_create_projects: Optional[bool] = None
     new_password: Optional[str] = Field(None, min_length=1, max_length=4096)
@@ -206,16 +213,28 @@ def router(backend: Optional[Backend], keys: Optional[KeyStore]) -> APIRouter:
     def create_account(body: NewAccountBody) -> Me:
         return Me(account=AccountOut.of(store().create_account(body.code, body.name, body.password)))
 
+    @r.post("/accounts/new", status_code=201, summary="Make someone's account, no invite needed (admin)",
+            response_model=Me)
+    def add_account(body: AddAccountBody, acct: Account = Depends(signed_in)) -> Me:
+        return Me(account=AccountOut.of(store().add_account(acct.id, body.name, body.password,
+                                                            can_create_projects=body.can_create_projects)))
+
     @r.get("/accounts", summary="Every account (admin)", response_model=Accounts)
     def list_accounts(acct: Account = Depends(signed_in)) -> Accounts:
         return Accounts(accounts=[AccountOut.of(a) for a in store().accounts(acct.id)])
 
-    @r.patch("/accounts/{account_id}", summary="Disable, enable, reset, or let create projects (admin)",
+    @r.patch("/accounts/{account_id}", summary="Rename, disable, enable, reset, or let create projects (admin)",
              response_model=Me)
     def update_account(account_id: str, body: AccountPatch, acct: Account = Depends(signed_in)) -> Me:
         return Me(account=AccountOut.of(store().update_account(
             acct.id, account_id, disabled=body.disabled, can_create_projects=body.can_create_projects,
-            new_password=body.new_password)))
+            new_password=body.new_password, name=body.name)))
+
+    @r.delete("/accounts/{account_id}", status_code=204,
+              summary="Delete an account, its sessions and the projects it has to itself (admin)")
+    def delete_account(account_id: str, acct: Account = Depends(signed_in)) -> Response:
+        store().delete_account(acct.id, account_id)
+        return Response(status_code=204)
 
     # ---- projects ----
     @r.post("/projects", status_code=201, summary="A new project; you are its owner", response_model=OneProject)

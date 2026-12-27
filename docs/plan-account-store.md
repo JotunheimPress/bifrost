@@ -61,7 +61,8 @@ None.
 | `api_keys` | `id` | `hash` unique, `project_id`, `world_id`, `created_by`, `created_at`, `revoked_at` |
 | `audit` | `id` | `at`, `actor`, `action`, `subject`, `detail json` (never a secret or a hash) |
 
-Accounts are never deleted (disable instead), so audit rows and libraries keep their owner.
+Accounts are never deleted (disable instead), so audit rows and libraries keep their owner. *(Changed by the user,
+2026-12-26: an admin adds, renames and deletes accounts. `AccountsMixin.delete_account` says what goes with one.)*
 
 ## Steps
 ### [x] S-1: Schema and migrations

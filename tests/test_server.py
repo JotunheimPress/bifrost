@@ -345,6 +345,29 @@ def test_only_an_admin_manages_accounts(people):
 
 
 @pgtest.live
+def test_an_admin_adds_renames_and_deletes_an_account(people):
+    client, store, admin, make = people
+    make("Ann")
+    a, root = as_(client, "Ann"), as_(client, "Root Admin", "admin password 1")
+    new = {"name": "Bo", "password": "a good password", "can_create_projects": True}
+    assert client.post(f"{AUTH}/accounts/new", json=new).status_code == 401
+    assert client.post(f"{AUTH}/accounts/new", headers=a, json=new).status_code == 403
+    r = client.post(f"{AUTH}/accounts/new", headers=root, json=new)
+    assert r.status_code == 201 and r.json()["account"]["can_create_projects"] is True
+    one = f"{AUTH}/accounts/{r.json()['account']['id']}"
+    r = client.post(f"{AUTH}/accounts/new", headers=root, json=new)
+    assert r.status_code == 409 and problem_type(r) == "conflict"
+    b = as_(client, "Bo")
+    assert client.patch(one, headers=root, json={"name": "Bob"}).json()["account"]["name"] == "Bob"
+    assert client.patch(one, headers=root, json={"name": "ann"}).status_code == 409
+    assert client.delete(one, headers=a).status_code == 403
+    assert client.delete(f"{AUTH}/accounts/{admin.id}", headers=root).status_code == 400
+    assert client.delete(one, headers=root).status_code == 204
+    assert client.delete(one, headers=root).status_code == 404
+    assert client.get(f"{AUTH}/me", headers=b).status_code == 401              # its access token stops at once
+
+
+@pgtest.live
 def test_an_invite_code_works_once(people):
     client, store, admin, make = people
     root = as_(client, "Root Admin", "admin password 1")
@@ -445,6 +468,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ROUTES = {("POST", "/sign-in"), ("POST", "/token"), ("POST", "/sign-out"), ("GET", "/jwks"), ("GET", "/me"),
           ("POST", "/me/password"), ("POST", "/invites"), ("DELETE", "/invites/{invite_id}"),
           ("POST", "/accounts"), ("GET", "/accounts"), ("PATCH", "/accounts/{account_id}"),
+          ("DELETE", "/accounts/{account_id}"), ("POST", "/accounts/new"),
           ("POST", "/projects"), ("GET", "/projects"), ("PATCH", "/projects/{project_id}"),
           ("DELETE", "/projects/{project_id}"), ("GET", "/projects/{project_id}/members"),
           ("PUT", "/projects/{project_id}/members/{account_id}"),
