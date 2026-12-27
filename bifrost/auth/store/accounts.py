@@ -10,9 +10,9 @@ from sqlalchemy.dialects.postgresql import insert
 
 from . import passwords
 from .base import INVITE_DAYS, Account, Session, StoreBase, clean_name, days, digest, new_id, new_secret
-from .db import accounts, invites, refresh_tokens
-from .errors import (BadCredentials, Disabled, Forbidden, InvalidInput, InviteInvalid, NameTaken, NotFound,
-                     SessionInvalid, TooManyAttempts)
+from .db import accounts, api_keys, invites, project_members, projects, refresh_tokens
+from .errors import (BadCredentials, Disabled, Forbidden, InvalidInput, InviteInvalid, LastOwner, NameTaken,
+                     NotFound, SessionInvalid, TooManyAttempts)
 
 WAIT_FROM, WAIT_MAX = 5, 60
 
@@ -50,6 +50,19 @@ class AccountsMixin(StoreBase):
         with self.db.tx() as c:
             acct = self._insert_account(c, key, stored, is_admin=True, can_create_projects=True)
             self._audit(c, None, "account-created", acct.id, admin=True, can_create_projects=True)
+            return acct
+
+    def add_account(self, by: str, name: str, password: str, *, can_create_projects: bool = False) -> Account:
+        """An admin makes someone's account with a first password, no invite needed. Never an admin account."""
+        with self.db.tx() as c:                                  # who may, before what they sent
+            if not self._actor(c, by).is_admin:
+                raise Forbidden("only an admin makes accounts")
+        key, stored = clean_name(name), passwords.make(_password(password))
+        with self.db.tx() as c:
+            if not self._actor(c, by).is_admin:
+                raise Forbidden("only an admin makes accounts")
+            acct = self._insert_account(c, key, stored, can_create_projects=bool(can_create_projects))
+            self._audit(c, by, "account-created", acct.id, can_create_projects=acct.can_create_projects)
             return acct
 
     def reset_password(self, name: str, password: str) -> Account:
@@ -163,18 +176,25 @@ class AccountsMixin(StoreBase):
             return [Account.of(r) for r in c.execute(sa.select(accounts).order_by(accounts.c.name_key))]
 
     def update_account(self, by: str, account_id: str, *, disabled: Optional[bool] = None,
-                       can_create_projects: Optional[bool] = None, new_password: Optional[str] = None) -> Account:
-        """An admin disables or enables an account, lets it create projects, or resets its password. Disabling
+                       can_create_projects: Optional[bool] = None, new_password: Optional[str] = None,
+                       name: Optional[str] = None) -> Account:
+        """An admin renames, disables or enables an account, lets it create projects, or resets its password. Disabling
         and resetting end its sessions; a reset is told to the person at their next sign-in (spec D-4)."""
         stored = passwords.make(_password(new_password)) if new_password is not None else None
         with self.db.tx() as c:
             if not self._actor(c, by).is_admin:
                 raise Forbidden("only an admin manages accounts")
-            if c.execute(sa.select(accounts.c.id).where(accounts.c.id == account_id).with_for_update()).first() is None:
+            was = c.execute(sa.select(accounts.c.name).where(accounts.c.id == account_id).with_for_update()).first()
+            if was is None:
                 raise NotFound("no such account")
             if disabled and account_id == by:
                 raise InvalidInput("an admin can't disable their own account")
             values: dict = {}
+            if name is not None:
+                shown, key = clean_name(name)
+                if shown != was.name:
+                    values.update(name=shown, name_key=key)
+                    self._audit(c, by, "account-renamed", account_id, old=was.name, new=shown)
             if disabled is not None:
                 values["disabled_at"] = sa.func.now() if disabled else None
                 self._audit(c, by, "account-disabled" if disabled else "account-enabled", account_id)
@@ -186,10 +206,60 @@ class AccountsMixin(StoreBase):
                 self._audit(c, by, "password-reset", account_id)
             if disabled or stored is not None:
                 self._end_sessions(c, account_id)
-            row = c.execute(sa.update(accounts).where(accounts.c.id == account_id).values(**values)
-                            .returning(*accounts.c)).one() if values else \
-                c.execute(sa.select(accounts).where(accounts.c.id == account_id)).one()
+            try:
+                row = c.execute(sa.update(accounts).where(accounts.c.id == account_id).values(**values)
+                                .returning(*accounts.c)).one() if values else \
+                    c.execute(sa.select(accounts).where(accounts.c.id == account_id)).one()
+            except sa.exc.IntegrityError:                          # the only rule a value here can break
+                raise NameTaken("that name is taken") from None
             return Account.of(row)
+
+    def delete_account(self, by: str, account_id: str) -> None:
+        """An admin deletes someone's account, for good. Its sessions, invites and memberships go, and so do the
+        projects it has to itself. A project it shares keeps going under another owner; if it is the only owner
+        of one, LastOwner. The audit keeps its rows. What other services hold for a deleted project stays there."""
+        with self.db.tx() as c:
+            # Both rows, in one order, so two admins deleting each other can't leave none.
+            found = set(c.scalars(sa.select(accounts.c.id).where(accounts.c.id.in_([by, account_id]))
+                                  .order_by(accounts.c.id).with_for_update()))
+            if not self._actor(c, by).is_admin:
+                raise Forbidden("only an admin deletes accounts")
+            if account_id not in found:
+                raise NotFound("no such account")
+            if account_id == by:
+                raise InvalidInput("an admin can't delete their own account")
+            touched = c.execute(sa.select(projects.c.id, projects.c.name).where(sa.or_(
+                projects.c.created_by == account_id,
+                projects.c.id.in_(sa.select(project_members.c.project_id)
+                                  .where(project_members.c.account_id == account_id)),
+                projects.c.id.in_(sa.select(api_keys.c.project_id).where(api_keys.c.created_by == account_id))))
+                .order_by(projects.c.id).with_for_update()).all()
+            gone, stuck = [], []
+            for p in touched:
+                others = c.execute(sa.select(project_members.c.account_id, project_members.c.role).where(
+                    project_members.c.project_id == p.id, project_members.c.account_id != account_id)
+                    .order_by(project_members.c.account_id)).all()
+                heir = next((m.account_id for m in others if m.role == "owner"), None)
+                if heir:
+                    c.execute(sa.update(projects).where(projects.c.id == p.id, projects.c.created_by == account_id)
+                              .values(created_by=heir))
+                    c.execute(sa.update(api_keys).where(api_keys.c.project_id == p.id,
+                                                        api_keys.c.created_by == account_id).values(created_by=heir))
+                elif others:
+                    stuck.append(p.name)
+                else:
+                    c.execute(sa.delete(projects).where(projects.c.id == p.id))
+                    self._audit(c, by, "project-deleted", p.id, name=p.name, members=[account_id])
+                    gone.append(p.id)
+            if stuck:
+                raise LastOwner("they are the only owner of a shared project: " + ", ".join(stuck)
+                                + ". Make someone else an owner first")
+            c.execute(sa.delete(project_members).where(project_members.c.account_id == account_id))
+            c.execute(sa.delete(refresh_tokens).where(refresh_tokens.c.account_id == account_id))
+            c.execute(sa.update(invites).where(invites.c.used_by == account_id).values(used_by=None))
+            c.execute(sa.delete(invites).where(invites.c.created_by == account_id))
+            name = c.scalar(sa.delete(accounts).where(accounts.c.id == account_id).returning(accounts.c.name))
+            self._audit(c, by, "account-deleted", account_id, name=name, projects=gone)
 
     def change_password(self, account_id: str, old: str, new: str, keep: Optional[str] = None) -> None:
         """The person's own change. Every other session ends; `keep` is the caller's refresh token."""

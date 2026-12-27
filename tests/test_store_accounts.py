@@ -8,8 +8,8 @@ import time
 
 import pytest
 
-from bifrost.auth.store import (BadCredentials, Disabled, Forbidden, InvalidInput, InviteInvalid, NameTaken, NotFound,
-                                SessionInvalid, TooManyAttempts, passwords)
+from bifrost.auth.store import (BadCredentials, Disabled, Forbidden, InvalidInput, InviteInvalid, LastOwner, NameTaken,
+                                NotFound, SessionInvalid, TooManyAttempts, passwords)
 from tests import pgtest
 
 pytestmark = pgtest.live
@@ -240,3 +240,87 @@ def test_the_owner_resets_a_password_from_the_command_line(store, person):
         store.reset_password("Ann", "short")
     actions = [e.action for e in store.audit(store.create_admin("Op", "admin password 1").id)]
     assert "password-reset" in actions
+
+
+def test_an_admin_makes_an_account_without_an_invite(store, admin, person):
+    p = store.add_account(admin.id, " Pat ", "a good password", can_create_projects=True)
+    assert (p.name, p.is_admin, p.can_create_projects) == ("Pat", False, True)
+    assert store.sign_in("pat", "a good password").account == p
+    assert not store.add_account(admin.id, "Quinn", "a good password").can_create_projects
+    with pytest.raises(NameTaken):
+        store.add_account(admin.id, "PAT", "a good password")
+    with pytest.raises(InvalidInput):
+        store.add_account(admin.id, "Rae", "short")
+    with pytest.raises(Forbidden):
+        store.add_account(p.id, "Rae", "short")                                # who may, before what they sent
+
+
+def test_an_admin_renames_an_account(store, admin, person):
+    p, _ = person("Pat"), person("Quinn")
+    s = store.sign_in("Pat", "a good password")
+    assert store.update_account(admin.id, p.id, name="Patricia").name == "Patricia"
+    store.refresh(s.refresh_token)                                             # still signed in
+    store.sign_in("patricia", "a good password")
+    with pytest.raises(BadCredentials):
+        store.sign_in("Pat", "a good password")
+    assert store.update_account(admin.id, p.id, name="PATRICIA").name == "PATRICIA"      # its own name is no clash
+    for bad, why in (("quinn", NameTaken), ("  ", InvalidInput)):
+        with pytest.raises(why):
+            store.update_account(admin.id, p.id, name=bad, disabled=True)
+    assert not store.account(p.id).disabled                                    # refused whole
+    with pytest.raises(Forbidden):
+        store.update_account(p.id, p.id, name="Boss")
+
+
+def test_deleting_an_account_frees_its_name_and_takes_only_its_own_projects(store, admin, person, scratch):
+    ann, bo = person("Ann"), person("Bo")
+    for a in (ann, bo):
+        store.update_account(admin.id, a.id, can_create_projects=True)
+    s = store.sign_in("Ann", "a good password")
+    own, shared, bos = (store.create_project(ann.id, "Own"), store.create_project(ann.id, "Shared"),
+                        store.create_project(bo.id, "Bo's"))
+    store.set_member(ann.id, shared.id, bo.id, "editor")
+    store.set_member(bo.id, bos.id, ann.id, "viewer")
+    scratch.sql("insert into api_keys (id, hash, project_id, created_by) values ('k', 'h', :p, :a)", p=shared.id, a=ann.id)
+    with pytest.raises(LastOwner) as e:
+        store.delete_account(admin.id, ann.id)
+    assert "Shared" in e.value.detail and "Own" not in e.value.detail
+    assert len(store.projects_of(ann.id)) == 3                                 # refused whole
+    store.set_member(ann.id, shared.id, bo.id, "owner")
+    store.delete_account(admin.id, ann.id)
+    assert store.account(ann.id) is None
+    assert [p.name for p, _ in store.projects_of(bo.id)] == ["Bo's", "Shared"]
+    assert not scratch.sql("select 1 from projects where id = :i", i=own.id)
+    assert scratch.sql("select created_by from api_keys where id = 'k'") == [(bo.id,)]
+    with pytest.raises(SessionInvalid):
+        store.refresh(s.refresh_token)
+    with pytest.raises(BadCredentials):
+        store.sign_in("Ann", "a good password")
+    assert person("Ann").id != ann.id                                          # the name is free again
+    done = [e for e in store.audit(admin.id) if e.action == "account-deleted"]
+    assert [(e.subject, e.detail) for e in done] == [(ann.id, {"name": "Ann", "projects": [own.id]})]
+
+
+def test_who_may_delete_an_account(store, admin, person):
+    p = person("Pat")
+    with pytest.raises(Forbidden):
+        store.delete_account(p.id, admin.id)
+    with pytest.raises(InvalidInput):
+        store.delete_account(admin.id, admin.id)
+    with pytest.raises(NotFound):
+        store.delete_account(admin.id, "nobody")
+    other = store.create_admin("Second Admin", "admin password 2")
+    store.create_invite(other.id)
+    out, go = [], threading.Barrier(2)
+
+    def one(by, whom):
+        go.wait()
+        try:
+            store.delete_account(by, whom)
+            out.append("done")
+        except Forbidden:
+            out.append("refused")
+    ts = [threading.Thread(target=one, args=a) for a in ((admin.id, other.id), (other.id, admin.id))]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert sorted(out) == ["done", "refused"]                                  # one admin is always left

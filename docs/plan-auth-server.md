@@ -82,8 +82,10 @@ None.
 | `POST /invites` | admin | `id`, `code`, `expires_at` (201) |
 | `DELETE /invites/{id}` | admin | 204 |
 | `POST /accounts` | `code`, `name`, `password` | `account` (201) |
+| `POST /accounts/new` | admin; `name`, `password`, `can_create_projects?` | `account` (201) |
 | `GET /accounts` | admin | `accounts` |
-| `PATCH /accounts/{id}` | admin; `disabled?`, `can_create_projects?`, `new_password?` | `account` |
+| `DELETE /accounts/{id}` | admin | 204; 409 `conflict` for the only owner of a shared project |
+| `PATCH /accounts/{id}` | admin; `name?`, `disabled?`, `can_create_projects?`, `new_password?` | `account` |
 | `POST /projects` | `can_create_projects`; `name` | `project` (201); the caller is `owner` |
 | `GET /projects` | access token | `projects`, each with `role` (spec D-15) |
 | `GET /projects/{id}/members` | owner | `members` |
