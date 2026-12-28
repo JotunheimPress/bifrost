@@ -82,6 +82,26 @@ item = read(data)                                  # HubError.code says why a fi
 `read` treats a file as untrusted and writes nothing. It checks what every hub relies on; the service that adds an
 item still checks its own model. It needs only the standard library.
 
+Hubs are folders or `https` addresses, named in a service's settings (`bifrost[hub]` for addresses):
+
+```python
+from bifrost.hub import Hub, sources_from
+hub = Hub(sources_from(os.environ.get("HUB_SOURCES")))
+# [{"name": "Halo", "path": "/hub"}, {"name": "Public", "url": "https://…/index.json"}]
+hub.list()                                         # .items, the newest of each; .problems, sources that can't be read
+hub.get("era", "harbour-3fa9c210", source="Halo")  # fetched, and checked against what the hub lists
+Folder("Halo", "/hub").add(data)                   # a version that is there is never replaced
+```
+
+These calls wait for disk or network: from an async server, run them in a thread. An address's index is read again
+after 10 minutes. For a folder that is published at an address:
+
+```bash
+python -m bifrost.hub check items/era/harbour-3fa9c210/1.zip
+python -m bifrost.hub index DIR --name "My hub"    # writes DIR/index.json; --public refuses fan works
+python -m bifrost.hub index DIR --public --check   # fails if it is out of date
+```
+
 ## Tests
 
 `pip install -e ".[test]" && pytest`. With `BIFROST_PG_LIVE=1` the store's tests also run, on a scratch
