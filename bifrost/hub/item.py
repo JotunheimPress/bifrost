@@ -52,7 +52,8 @@ _DAY = (1980, 1, 1, 0, 0, 0)          # the same item is the same bytes
 
 class HubError(Exception):
     """`code`: not-an-item, too-large, unsafe, newer-format, unknown-kind, bad-manifest, bad-content or
-    wrong-content (the content isn't what the manifest says)."""
+    wrong-content (the content isn't what the manifest says); from a source, also bad-source, unavailable, not-found,
+    already-there and not-public."""
 
     def __init__(self, code: str, detail: str):
         super().__init__(detail)
@@ -251,10 +252,15 @@ def _read(zf: zipfile.ZipFile) -> Item:
 
 
 def _doc(zf: zipfile.ZipFile, name: str, code: str) -> Dict[str, Any]:
+    return parse(zf.read(name), name, code)
+
+
+def parse(data: bytes, name: str, code: str) -> Dict[str, Any]:
+    """An untrusted JSON object, or a HubError with `code`."""
     def no(what):
         raise ValueError(f"{what} isn't JSON")
     try:
-        d = json.loads(zf.read(name).decode("utf-8"), parse_constant=no)
+        d = json.loads(data.decode("utf-8"), parse_constant=no)
         if not isinstance(d, dict):
             raise ValueError("it isn't an object")
         for text in _strings(d):
