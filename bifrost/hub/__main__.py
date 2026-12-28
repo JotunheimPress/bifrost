@@ -2,7 +2,7 @@
 python -m bifrost.hub index DIR [--name NAME] [--public] [--check]
 
 `check` says whether each file is a good item. `index` writes DIR/index.json from the items in DIR; with --check it
-writes nothing and fails if the one there is out of date. --public refuses fan works."""
+writes nothing and fails if the one there is out of date. --public says so in the index."""
 from __future__ import annotations
 
 import argparse
@@ -35,7 +35,7 @@ def check(files: list[Path]) -> int:
         try:
             with open(path, "rb") as f:
                 m = read(f.read(MAX_ITEM + 1)).manifest
-            print(f"{path}: {m.kind} {m.id} version {m.version}, {m.basis}, {m.licence!r}")
+            print(f"{path}: {m.kind} {m.id} version {m.version}, {m.basis}{f', {m.licence!r}' if m.licence else ''}")
         except (HubError, OSError) as exc:
             bad += 1
             print(f"{path}: refused: {exc}", file=sys.stderr)

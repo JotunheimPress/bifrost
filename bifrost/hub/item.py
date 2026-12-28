@@ -85,8 +85,8 @@ class Manifest:
     name: str
     by: str
     basis: str
-    licence: str
     rating: str
+    licence: str = ""                 # in words, if its author names one
     about: str = ""
     notes: str = ""
     published_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat(timespec="seconds"))
@@ -138,7 +138,7 @@ class Manifest:
             raise _bad("characters", "only a setting or an era lists characters")
         return cls(kind=d["kind"], id=_id(d, "id"), version=version, name=_text(d, "name", NAME, required=True),
                    by=_text(d, "by", NAME, required=True), basis=d["basis"],
-                   licence=_text(d, "licence", LICENCE, required=True), rating=d["rating"],
+                   licence=_text(d, "licence", LICENCE), rating=d["rating"],
                    about=_text(d, "about", ABOUT, lines=True), notes=_text(d, "notes", ABOUT, lines=True),
                    published_at=when, suggests=suggests, characters=people, content=content)
 

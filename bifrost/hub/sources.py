@@ -318,14 +318,10 @@ class Hub:
 
 # ---- an index ----------------------------------------------------------------------------
 def make_index(folder: Union[Path, str], name: str, public: bool = False) -> Dict[str, Any]:
-    """The index of a folder, for putting it at an address. Refused while any file in it is wrong, or, for a public
-    hub, while it holds a fan work (D-19)."""
+    """The index of a folder, for putting it at an address. Refused while any file in it is wrong. `public` is
+    only said in the index: a public hub may hold fan works too, which say so in their `basis`."""
     got = Folder(name, folder).list()
     if got.problems:
         raise HubError("bad-content", got.problems[0].detail)
-    if public:
-        for x in got.items:
-            if x.manifest.basis == "fan work":
-                raise HubError("not-public", f"{x.file} ({x.manifest.name}) is a fan work, which a public hub can't hold")
     return {"format": INDEX_FORMAT, "format_version": INDEX_VERSION, "name": name, "public": public,
             "items": [{**x.manifest.to_dict(), "file": x.file, "size": x.size, "sha256": x.sha256} for x in got.items]}

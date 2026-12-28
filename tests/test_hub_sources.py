@@ -326,12 +326,12 @@ def test_index_is_made_and_checked(folder, capsys):
     assert main(["index", d]) == 0 and len(json.loads((folder.path / "index.json").read_text())["items"]) == 2
 
 
-def test_a_public_index_has_no_fan_work(folder, capsys):
+def test_a_public_index_may_have_fan_works(folder):
     folder.add(item(name="Mine")), folder.add(item("character", basis="fan work", name="Theirs"))
     d = str(folder.path)
-    assert main(["index", d, "--name", "Public", "--public"]) == 1
-    assert "Theirs" in capsys.readouterr().err and not (folder.path / "index.json").exists()
-    assert main(["index", d, "--name", "Halo"]) == 0                      # a private one may
+    assert main(["index", d, "--name", "Public", "--public"]) == 0
+    index = json.loads((folder.path / "index.json").read_text())
+    assert index["public"] is True and {i["name"]: i["basis"] for i in index["items"]} == {"Mine": "original", "Theirs": "fan work"}
 
 
 def test_an_index_with_a_bad_file_is_not_made(folder, capsys):

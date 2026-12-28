@@ -75,7 +75,7 @@ in [content-hub](https://github.com/JotunheimPress/content-hub/blob/main/FORMAT.
 ```python
 from bifrost.hub import HubError, Item, Manifest, mint, read, write
 data = write(Item(Manifest(kind="era", id=mint("Harbour"), version=1, name="Harbour", by="Someone",
-                           basis="original", licence="CC BY 4.0", rating="teen"), content))
+                           basis="original", rating="teen"), content))
 item = read(data)                                  # HubError.code says why a file is refused
 ```
 
@@ -98,7 +98,7 @@ after 10 minutes. For a folder that is published at an address:
 
 ```bash
 python -m bifrost.hub check items/era/harbour-3fa9c210/1.zip
-python -m bifrost.hub index DIR --name "My hub"    # writes DIR/index.json; --public refuses fan works
+python -m bifrost.hub index DIR --name "My hub"    # writes DIR/index.json; --public says so in it
 python -m bifrost.hub index DIR --public --check   # fails if it is out of date
 ```
 
