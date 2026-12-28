@@ -67,6 +67,21 @@ can't be reached, `/api/health` and the auth routes answer 503 and the service r
 After changing a route: `python -m bifrost.auth.server openapi > openapi/v1.json` (a test fails until
 the file matches).
 
+## Content hub items (`bifrost.hub`)
+
+Settings, world eras, characters and portrait styles as files to share, one zip per item version. The format is
+in [content-hub](https://github.com/JotunheimPress/content-hub/blob/main/FORMAT.md).
+
+```python
+from bifrost.hub import HubError, Item, Manifest, mint, read, write
+data = write(Item(Manifest(kind="era", id=mint("Harbour"), version=1, name="Harbour", by="Someone",
+                           basis="original", licence="CC BY 4.0", rating="teen"), content))
+item = read(data)                                  # HubError.code says why a file is refused
+```
+
+`read` treats a file as untrusted and writes nothing. It checks what every hub relies on; the service that adds an
+item still checks its own model. It needs only the standard library.
+
 ## Tests
 
 `pip install -e ".[test]" && pytest`. With `BIFROST_PG_LIVE=1` the store's tests also run, on a scratch
