@@ -183,7 +183,7 @@ def test_broken_json():
 @pytest.mark.parametrize("fields", [
     {"id": "Harbour"}, {"id": "harbour-3fa9c21"}, {"id": "../x-3fa9c210"}, {"id": "a" * 60 + "-3fa9c210"}, {"id": None},
     {"id": "harbour-3fa9c210\n"}, {"version": 0}, {"version": True}, {"version": "1"}, {"version": 10 ** 9},
-    {"basis": "mine"}, {"rating": None}, {"licence": " "}, {"by": ""}, {"name": ""}, {"name": "x" * 81}, {"name": 3},
+    {"basis": "mine"}, {"rating": None}, {"licence": "x" * 81}, {"by": ""}, {"name": ""}, {"name": "x" * 81}, {"name": 3},
     {"name": "two\nlines"}, {"about": "x" * 601}, {"about": "a\x1b[31m"}, {"published_at": "yesterday"},
     {"published_at": "2027-01-10T12:00:00"}, {"content": "abc"}, {"suggests": "x"}, {"suggests": [1]},
     {"suggests": [{"kind": "planet", "id": OTTO}]}, {"suggests": [{"kind": "era", "id": "x"}]},
@@ -227,3 +227,10 @@ def test_what_cannot_be_json_is_not_written():
         with pytest.raises(HubError) as e:
             make("character", content)
         assert e.value.code == "bad-content"
+
+
+def test_a_fan_work_needs_no_licence():
+    m = Manifest(kind="character", id=OTTO, version=1, name="Otto", by="Someone", basis="fan work", rating="teen")
+    assert (read(write(Item(m, {"name": "Otto"}))).manifest.basis, m.licence) == ("fan work", "")
+    old = {k: v for k, v in read(write(Item(m, {"name": "Otto"}))).manifest.to_dict().items() if k != "licence"}
+    assert Manifest.from_dict(old).licence == ""
